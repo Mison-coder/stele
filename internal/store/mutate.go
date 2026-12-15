@@ -4,17 +4,38 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"mem/internal/guard"
 )
 
 // 写入相关的哨兵错误，CLI 负责翻译成可操作的中文提示。
 var (
-	ErrFileExists    = errors.New("文件已存在")
+	ErrTitleRequired = errors.New("缺少标题")
+	ErrTitleExists   = errors.New("同名记忆已存在")
 	ErrFileNotExists = errors.New("文件不存在")
 	ErrETagRequired  = errors.New("缺少 etag")
 	ErrETagMismatch  = errors.New("etag 不匹配")
+	ErrSecret        = errors.New("命中密钥规则")
 )
+
+// maxNameSlots 是重名后缀的上限，防止病态目录里无限循环。
+const maxNameSlots = 200
+
+// ETagRequiredError 带上当前 etag，省掉调用方一次读取往返。
+type ETagRequiredError struct {
+	Current string
+}
+
+func (e *ETagRequiredError) Error() string {
+	if e.Current == "" {
+		return "缺少 etag"
+	}
+	return "缺少 etag（当前 " + e.Current + "）"
+}
+
+// Is 让 errors.Is(err, ErrETagRequired) 成立。
+func (e *ETagRequiredError) Is(target error) bool { return target == ErrETagRequired }
 
 // ETagMismatchError 带上当前 etag，方便调用方先读再写。
 type ETagMismatchError struct {
@@ -26,44 +47,66 @@ func (e *ETagMismatchError) Error() string { return "etag 不匹配（当前 " +
 // Is 让 errors.Is(err, ErrETagMismatch) 成立。
 func (e *ETagMismatchError) Is(target error) bool { return target == ErrETagMismatch }
 
-// PartialWriteError 表示主题文件已落盘但索引更新失败。
-// 调用方不能当成「什么都没发生」重试——重试会撞 etag 不匹配。
-type PartialWriteError struct {
+// TitleExistsError 说明目录里已有同名记忆，带上文件名与当前 etag。
+type TitleExistsError struct {
 	File string
 	ETag string
-	Err  error
 }
 
-func (e *PartialWriteError) Error() string {
-	return "文件 " + e.File + " 已写入（etag " + e.ETag + "），但索引更新失败：" + e.Err.Error()
+func (e *TitleExistsError) Error() string {
+	return "已存在同名记忆 " + e.File + "（etag " + e.ETag + "）"
 }
 
-func (e *PartialWriteError) Unwrap() error { return e.Err }
+// Is 让 errors.Is(err, ErrTitleExists) 成立。
+func (e *TitleExistsError) Is(target error) bool { return target == ErrTitleExists }
 
-// WriteRequest 是一次写入。Update 为 true 表示按已有文件更新。
-type WriteRequest struct {
-	File   string
-	ETag   string
-	Doc    Doc
-	Update bool
+// SecretError 只带规则名与行号，不回显原文。
+type SecretError struct {
+	Rule string
+	Line int
 }
 
-// WriteResult 是写入结果。
-type WriteResult struct {
-	File       string
-	ETag       string
-	IndexLines int
-	Warning    string
+func (e *SecretError) Error() string {
+	return fmt.Sprintf("命中密钥规则 %s（第 %d 行）", e.Rule, e.Line)
 }
 
-// Write 在目录锁内完成「校验 → 写文件 → 更新索引」。
-func (sc *Scope) Write(req WriteRequest) (*WriteResult, error) {
-	if err := guard.ValidateFileName(req.File); err != nil {
-		return nil, err
-	}
-	path := sc.FilePath(req.File)
-	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
-		return nil, err
+// Is 让 errors.Is(err, ErrSecret) 成立。
+func (e *SecretError) Is(target error) bool { return target == ErrSecret }
+
+// AddRequest 是新建一条记忆。
+type AddRequest struct {
+	Title string
+	When  string
+	Body  string
+}
+
+// EditRequest 是更新一条已有记忆。Set* 为 true 表示该字段被显式指定，
+// 否则继承 frontmatter 里实际写着的值（没有就继续降级）。
+type EditRequest struct {
+	File string
+	ETag string
+
+	Title string
+	When  string
+	Body  string
+
+	SetTitle bool
+	SetWhen  bool
+	SetBody  bool
+}
+
+// Result 是一次写入的结果。
+type Result struct {
+	File    string
+	ETag    string
+	Renamed bool
+}
+
+// Add 在目录锁内完成「挑名字 → 落盘」，绝不覆盖已有文件。
+func (sc *Scope) Add(req AddRequest) (*Result, error) {
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return nil, ErrTitleRequired
 	}
 	if err := sc.Ensure(); err != nil {
 		return nil, fmt.Errorf("创建记忆目录失败: %w", err)
@@ -74,46 +117,107 @@ func (sc *Scope) Write(req WriteRequest) (*WriteResult, error) {
 	}
 	defer lock.release()
 
-	current, statErr := os.ReadFile(path)
-	switch {
-	case errors.Is(statErr, os.ErrNotExist):
-		if req.Update {
-			return nil, ErrFileNotExists
-		}
-	case statErr != nil:
-		return nil, statErr
-	case !req.Update:
-		return nil, ErrFileExists
-	case req.ETag == "":
-		return nil, ErrETagRequired
-	case ETag(current) != req.ETag:
+	file, err := sc.pickName(title, "")
+	if err != nil {
+		return nil, err
+	}
+	path := sc.FilePath(file)
+	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
+		return nil, err
+	}
+	content := RenderDoc(Doc{Title: title, When: strings.TrimSpace(req.When), Body: req.Body})
+	if err := scanContent(content); err != nil {
+		return nil, err
+	}
+	if err := WriteFileAtomic(path, []byte(content)); err != nil {
+		return nil, fmt.Errorf("写入 %s 失败: %w", file, err)
+	}
+	return &Result{File: file, ETag: ETag([]byte(content))}, nil
+}
+
+// Edit 在目录锁内完成「校验 etag → 合并元数据 → 落盘（必要时改名）」。
+func (sc *Scope) Edit(req EditRequest) (*Result, error) {
+	file := req.File
+	if err := validateReadName(file); err != nil {
+		return nil, err
+	}
+	path := sc.FilePath(file)
+	if _, err := os.Stat(sc.Dir); errors.Is(err, os.ErrNotExist) {
+		return nil, ErrFileNotExists
+	}
+	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
+		return nil, err
+	}
+	lock, err := acquireLock(sc.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("获取锁失败: %w", err)
+	}
+	defer lock.release()
+
+	current, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrFileNotExists
+	}
+	if err != nil {
+		return nil, err
+	}
+	if req.ETag == "" {
+		return nil, &ETagRequiredError{Current: ETag(current)}
+	}
+	if ETag(current) != req.ETag {
 		return nil, &ETagMismatchError{Current: ETag(current)}
 	}
 
-	content := RenderDoc(req.Doc)
-	if err := WriteFileAtomic(path, []byte(content)); err != nil {
-		return nil, fmt.Errorf("写入 %s 失败: %w", req.File, err)
+	doc := ParseDoc(file, string(current))
+	title := doc.StoredTitle
+	if req.SetTitle {
+		title = strings.TrimSpace(req.Title)
+		if title == "" {
+			return nil, ErrTitleRequired
+		}
 	}
-
-	index, err := sc.Index()
-	if err != nil {
-		return nil, &PartialWriteError{File: req.File, ETag: ETag([]byte(content)), Err: err}
+	when := doc.StoredWhen
+	if req.SetWhen {
+		when = strings.TrimSpace(req.When)
 	}
-	updated, lines := UpsertIndex(index, req.Doc.Name, req.File, req.Doc.Description)
-	_, warning, err := sc.WriteIndex(updated)
-	if err != nil {
-		return nil, &PartialWriteError{File: req.File, ETag: ETag([]byte(content)), Err: err}
+	body := doc.Body
+	if req.SetBody {
+		body = req.Body
 	}
-	return &WriteResult{File: req.File, ETag: ETag([]byte(content)), IndexLines: lines, Warning: warning}, nil
-}
-
-// Remove 校验 etag 后删除文件并移除索引行。
-func (sc *Scope) Remove(file, etag string) (*WriteResult, error) {
-	if err := guard.ValidateFileName(file); err != nil {
+	doc.Title, doc.When, doc.Body = title, when, body
+	content := RenderDoc(doc)
+	if err := scanContent(content); err != nil {
 		return nil, err
 	}
-	if etag == "" {
-		return nil, ErrETagRequired
+
+	target := file
+	renamed := false
+	if req.SetTitle {
+		next, err := sc.pickName(title, file)
+		if err != nil {
+			return nil, err
+		}
+		target, renamed = next, next != file
+	}
+	targetPath := sc.FilePath(target)
+	if err := guard.EnsureNoSymlink(sc.Dir, targetPath); err != nil {
+		return nil, err
+	}
+	if err := WriteFileAtomic(targetPath, []byte(content)); err != nil {
+		return nil, fmt.Errorf("写入 %s 失败: %w", target, err)
+	}
+	if renamed {
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("%s 已写入，但删除旧文件 %s 失败: %w", target, file, err)
+		}
+	}
+	return &Result{File: target, ETag: ETag([]byte(content)), Renamed: renamed}, nil
+}
+
+// Remove 校验 etag 后删除文件。
+func (sc *Scope) Remove(file, etag string) (*Result, error) {
+	if err := validateReadName(file); err != nil {
+		return nil, err
 	}
 	path := sc.FilePath(file)
 	if err := guard.EnsureNoSymlink(sc.Dir, path); err != nil {
@@ -131,8 +235,12 @@ func (sc *Scope) Remove(file, etag string) (*WriteResult, error) {
 	current, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrFileNotExists
-	} else if err != nil {
+	}
+	if err != nil {
 		return nil, err
+	}
+	if etag == "" {
+		return nil, &ETagRequiredError{Current: ETag(current)}
 	}
 	if ETag(current) != etag {
 		return nil, &ETagMismatchError{Current: ETag(current)}
@@ -140,14 +248,43 @@ func (sc *Scope) Remove(file, etag string) (*WriteResult, error) {
 	if err := os.Remove(path); err != nil {
 		return nil, fmt.Errorf("删除 %s 失败: %w", file, err)
 	}
-	index, err := sc.Index()
-	if err != nil {
-		return nil, &PartialWriteError{File: file, ETag: etag, Err: err}
+	return &Result{File: file, ETag: ETag(current)}, nil
+}
+
+// pickName 在目录锁内挑一个可用文件名：<slug>.md，重名追加 -2、-3。
+// 文件名相同且标题也相同说明是同一条记忆，报 ErrTitleExists 让调用方改用
+// mem edit；exclude 是「允许覆盖自己」的当前文件名（改名场景）。
+func (sc *Scope) pickName(title, exclude string) (string, error) {
+	base := strings.TrimSuffix(guard.FileNameFor(title), ".md")
+	for i := 1; i <= maxNameSlots; i++ {
+		name := base + ".md"
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d.md", base, i)
+		}
+		if guard.ValidateFileName(name) != nil {
+			continue
+		}
+		if name == exclude {
+			return name, nil
+		}
+		data, err := os.ReadFile(sc.FilePath(name))
+		if errors.Is(err, os.ErrNotExist) {
+			return name, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if ParseDoc(name, string(data)).Title == title {
+			return "", &TitleExistsError{File: name, ETag: ETag(data)}
+		}
 	}
-	updated, lines := RemoveIndexLine(index, file)
-	_, warning, err := sc.WriteIndex(updated)
-	if err != nil {
-		return nil, &PartialWriteError{File: file, ETag: etag, Err: err}
+	return "", fmt.Errorf("同名文件已超过 %d 个，请换个标题", maxNameSlots)
+}
+
+// scanContent 在落盘前扫凭证正则，命中即拒，没有绕过开关。
+func scanContent(content string) error {
+	if finding, hit := guard.ScanSecrets(content); hit {
+		return &SecretError{Rule: finding.Rule, Line: finding.Line}
 	}
-	return &WriteResult{File: file, ETag: etag, IndexLines: lines, Warning: warning}, nil
+	return nil
 }

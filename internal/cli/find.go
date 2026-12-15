@@ -11,18 +11,12 @@ import (
 )
 
 type findResult struct {
-	Scope       string  `json:"scope"`
-	File        string  `json:"file"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
-	Type        string  `json:"type"`
-	Age         string  `json:"age"`
-	ETag        string  `json:"etag"`
-	Score       float64 `json:"score"`
+	itemJSON
+	Score float64 `json:"score"`
 }
 
 func (c *ctx) runFind(argv []string) int {
-	p, err := parseFlags(flagSpec{"scope": true, "type": true, "limit": true, "json": false}, argv)
+	p, err := parseFlags(flagSpec{"scope": true, "limit": true, "json": false}, argv)
 	if err != nil {
 		return c.usage("%v", err)
 	}
@@ -37,10 +31,6 @@ func (c *ctx) runFind(argv []string) int {
 			return c.usage("--limit 需要正整数")
 		}
 		limit = n
-	}
-	typeFilter := p.str("type", "")
-	if typeFilter != "" && !validTypes[typeFilter] {
-		return c.usage("--type 只能是 user、feedback、project 或 reference")
 	}
 	scopes, err := c.scopesFor(p.str("scope", "all"))
 	if err != nil {
@@ -61,9 +51,6 @@ func (c *ctx) runFind(argv []string) int {
 			return c.fail("%v", err)
 		}
 		for _, e := range entries {
-			if typeFilter != "" && e.Doc.Type != typeFilter {
-				continue
-			}
 			candidates = append(candidates, candidate{scope: sc, entry: e})
 		}
 	}
@@ -71,10 +58,10 @@ func (c *ctx) runFind(argv []string) int {
 	docs := make([]search.Doc, len(candidates))
 	for i, cand := range candidates {
 		docs[i] = search.Doc{
-			File:        cand.entry.File,
-			Name:        cand.entry.Doc.Name,
-			Description: cand.entry.Doc.Description,
-			Body:        cand.entry.Doc.Body,
+			File:  cand.entry.File,
+			Title: cand.entry.Doc.Title,
+			When:  cand.entry.Doc.When,
+			Body:  cand.entry.Doc.Body,
 		}
 	}
 	hits := search.Rank(query, docs)
@@ -94,28 +81,18 @@ func (c *ctx) runFind(argv []string) int {
 	for _, hit := range hits {
 		cand := candidates[hit.Index]
 		results = append(results, findResult{
-			Scope:       string(cand.scope.Kind),
-			File:        cand.entry.File,
-			Name:        cand.entry.Doc.Name,
-			Description: cand.entry.Doc.Description,
-			Type:        cand.entry.Doc.Type,
-			Age:         ageOf(cand.entry.MTime),
-			ETag:        cand.entry.ETag,
-			Score:       hit.Score,
+			itemJSON: itemFor(cand.scope, cand.entry),
+			Score:    hit.Score,
 		})
 	}
 
 	if p.boolean("json") {
-		return c.writeJSON(map[string]any{
-			"query":   query,
-			"scope":   p.str("scope", "all"),
-			"results": results,
-		})
+		return c.writeJSON(results)
 	}
 	for _, r := range results {
-		line := fmt.Sprintf("%s  %s/%s  %s", formatScore(r.Score), r.Scope, r.File, r.Name)
-		if r.Description != "" {
-			line += " — " + store.TruncateRunes(r.Description, store.DescriptionLimit)
+		line := fmt.Sprintf("%s  %s/%s  %s", formatScore(r.Score), r.Scope, r.ID, r.Title)
+		if r.When != "" {
+			line += " — " + r.When
 		}
 		fmt.Fprintln(c.out, line)
 	}

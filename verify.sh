@@ -8,9 +8,15 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1
 
-# Go 的默认缓存可能落在只读/外置路径上，这里固定到临时目录。
-export GOCACHE=${GOCACHE:-${TMPDIR:-/tmp}/mem-gocache}
-export GOTMPDIR=${TMPDIR:-/tmp}
+# Go 的缓存目录可能已有值却不可写（外置盘、只读挂载、他人创建的缓存），
+# 这时直接构建会报 "operation not permitted"。探测不可写就换临时目录。
+cache=${GOCACHE:-$(go env GOCACHE 2>/dev/null || true)}
+if [ -z "$cache" ] || ! ( mkdir -p "$cache" 2>/dev/null && [ -w "$cache" ] ); then
+  cache=${TMPDIR:-/tmp}/mem-gocache
+  mkdir -p "$cache" 2>/dev/null || true
+fi
+GOCACHE=$cache
+export GOCACHE GOTMPDIR=${TMPDIR:-/tmp}
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mem-verify.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
@@ -52,36 +58,35 @@ mkdir -p "$REPO"
 say "读写往返"
 MEM="$WORK/mem"
 cd "$REPO"
-"$MEM" write --type project --name "发版审批人" --desc "涉及生产发布时触发" "本项目发版前必须由小周审批。" > /dev/null || die "write 失败"
-[ -f "$MEM_HOME"/projects/*/MEMORY.md ] || die "没有生成 MEMORY.md"
-"$MEM" ls | grep -q "发版审批人" || die "索引里没有新条目"
-file=$("$MEM" ls --manifest --json | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["project"]["entries"][0]["file"])')
+"$MEM" add --title "发版审批人" --when "涉及生产发布时触发" "本项目发版前必须由小周审批。" > /dev/null || die "add 失败"
+"$MEM" ls | grep -q "发版审批人" || die "列表里没有新条目"
+file=$("$MEM" ls --json | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["id"])')
 etag=$("$MEM" cat "$file" --json | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["etag"])')
 "$MEM" cat "$file" | grep -q "小周" || die "cat 读不到正文"
 "$MEM" find 审批人 | grep -q "$file" || die "find 没有命中"
-printf '  索引 / cat / find 通过（file=%s etag=%s）\n' "$file" "$etag"
+printf '  列表 / cat / find 通过（id=%s etag=%s）\n' "$file" "$etag"
 
-say "etag 冲突拒绝"
-if "$MEM" write --type project --name "发版审批人" --desc "改一下" "新的正文" --file "$file" > /dev/null 2>&1; then
-  die "无 etag 的覆盖被允许了"
+say "编辑与 etag 冲突拒绝"
+if "$MEM" edit "$file" "新的正文" > /dev/null 2>&1; then
+  die "无 etag 的编辑被允许了"
 fi
-if "$MEM" write --type project --name "发版审批人" --desc "改一下" "新的正文" --file "$file" --etag deadbeefdead > /dev/null 2>&1; then
-  die "错误 etag 的覆盖被允许了"
+if "$MEM" edit "$file" --etag deadbeefdead "新的正文" > /dev/null 2>&1; then
+  die "错误 etag 的编辑被允许了"
 fi
-"$MEM" write --type project --name "发版审批人" --desc "涉及生产发布时触发" "改为走 CI 自动审批。" --file "$file" --etag "$etag" > /dev/null || die "正确 etag 的更新失败"
-"$MEM" cat "$file" | grep -q "CI 自动审批" || die "更新没生效"
+"$MEM" edit "$file" --etag "$etag" "改为走 CI 自动审批。" > /dev/null || die "正确 etag 的编辑失败"
+"$MEM" cat "$file" | grep -q "CI 自动审批" || die "编辑没生效"
+etag=$("$MEM" cat "$file" --json | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["etag"])')
 printf '  无 etag 与错 etag 均被拒，正确 etag 通过\n'
 
 say "密钥拦截与删除"
-if "$MEM" write --type reference --name "测试凭证" --desc "不该落盘" "token: ghp_0123456789abcdefghijklmnopqrstuvwx" > /dev/null 2>&1; then
+if "$MEM" add --title "测试凭证" "token: ghp_0123456789abcdefghijklmnopqrstuvwx" > /dev/null 2>&1; then
   die "GitHub token 没有被拦截"
 fi
-if "$MEM" rm --scope project "$file" > /dev/null 2>&1; then
+if "$MEM" rm "$file" > /dev/null 2>&1; then
   die "没有 etag 的删除被允许了"
 fi
-etag=$("$MEM" cat "$file" --json | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["etag"])')
-"$MEM" rm --scope project --etag "$etag" "$file" > /dev/null || die "正确 etag 的删除失败"
-"$MEM" ls | grep -q "发版审批人" && die "删除后索引里还有条目"
+"$MEM" rm "$file" --etag "$etag" > /dev/null || die "正确 etag 的删除失败"
+"$MEM" ls | grep -q "发版审批人" && die "删除后列表里还有条目"
 printf '  密钥被拦、删除需要 etag\n'
 
 say "安装脚本往返"

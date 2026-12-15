@@ -36,10 +36,10 @@ func TestTokenizeIdentifierSplitting(t *testing.T) {
 
 func TestRankFieldWeightsAndStability(t *testing.T) {
 	docs := []Doc{
-		{File: "b_body.md", Name: "无关标题", Description: "无关", Body: "这里提到部署流水线"},
-		{File: "c_name.md", Name: "部署流水线约定", Description: "无关", Body: "无关"},
-		{File: "a_desc.md", Name: "无关标题", Description: "部署流水线触发", Body: "无关"},
-		{File: "d_none.md", Name: "别的", Description: "别的", Body: "别的"},
+		{File: "b_body.md", Title: "无关标题", When: "无关", Body: "这里提到部署流水线"},
+		{File: "c_name.md", Title: "部署流水线约定", When: "无关", Body: "无关"},
+		{File: "a_desc.md", Title: "无关标题", When: "部署流水线触发", Body: "无关"},
+		{File: "d_none.md", Title: "别的", When: "别的", Body: "别的"},
 	}
 	hits := Rank("部署流水线", docs)
 	if len(hits) != len(docs) {
@@ -64,8 +64,8 @@ func TestRankFieldWeightsAndStability(t *testing.T) {
 
 	// 并列按文件名升序，重复跑结果一致。
 	tie := []Doc{
-		{File: "b.md", Name: "同名条目", Body: ""},
-		{File: "a.md", Name: "同名条目", Body: ""},
+		{File: "b.md", Title: "同名条目", Body: ""},
+		{File: "a.md", Title: "同名条目", Body: ""},
 	}
 	first := Rank("同名条目", tie)
 	second := Rank("同名条目", tie)
@@ -78,7 +78,7 @@ func TestRankFieldWeightsAndStability(t *testing.T) {
 }
 
 func TestScoreZeroForEmptyQuery(t *testing.T) {
-	if got := Score(nil, Doc{Name: "x"}); got != 0 {
+	if got := Score(nil, Doc{Title: "x"}); got != 0 {
 		t.Fatalf("空查询分数 = %v", got)
 	}
 }

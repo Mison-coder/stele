@@ -63,8 +63,8 @@ func TestRepoIDWithOriginIsStableFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindRepo: %v", err)
 	}
-	// 固定样例：identity = "origin:github.com/example/repo"，sha256 前缀 aaaf9920。
-	if want := "myapp-aaaf9920"; repo.ID != want {
+	// 固定样例：identity = "origin:github.com/example/repo"，sha256 前缀 aaaf992043（10 位）。
+	if want := "myapp-aaaf992043"; repo.ID != want {
 		t.Fatalf("repo ID = %q, want %q (identity 算法漂移)", repo.ID, want)
 	}
 	if repo.MainRoot != main {
@@ -115,8 +115,8 @@ func TestRepoIDWithoutOriginUsesPath(t *testing.T) {
 	if !strings.HasPrefix(repo.ID, "plain-repo-") {
 		t.Fatalf("repo ID = %q, want prefix plain-repo-（上游对小写敏感）", repo.ID)
 	}
-	if len(repo.ID) != len("plain-repo-")+8 {
-		t.Fatalf("repo ID = %q, want 8 hex chars suffix", repo.ID)
+	if len(repo.ID) != len("plain-repo-")+10 {
+		t.Fatalf("repo ID = %q, want 10 hex chars suffix", repo.ID)
 	}
 
 	withOrigin := filepath.Join(t.TempDir(), "Plain Repo")
@@ -172,48 +172,6 @@ func TestDirSlug(t *testing.T) {
 		if got := dirSlug(in); got != want {
 			t.Errorf("dirSlug(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-// TestRepoIDParityWithUpstream 锁定与上游 SMem 的逐字节一致性。
-// 期望值由独立实现（Python hashlib + 相同归一化规则）算出，不是从本包反推。
-func TestRepoIDParityWithUpstream(t *testing.T) {
-	dir := t.TempDir()
-	repo := filepath.Join(dir, "Widget") // 大写目录名：必须被小写成 widget
-	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cases := []struct{ url, wantID string }{
-		{"git@github.com:Acme/Widget.git", "widget-752c87b8"},
-		{"https://github.com/Acme/Widget.git", "widget-752c87b8"},
-		{"git@github.com:mison/Widget.git", "widget-bfd5389e"},
-	}
-	for _, c := range cases {
-		cfg := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = " + c.url + "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
-		if err := os.WriteFile(filepath.Join(repo, ".git", "config"), []byte(cfg), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		got, err := FindRepo(repo)
-		if err != nil {
-			t.Fatalf("%s: %v", c.url, err)
-		}
-		if got.ID != c.wantID {
-			t.Fatalf("%s: repo-id = %q, 期望 %q（与上游不一致会让旧记忆搬不过来）", c.url, got.ID, c.wantID)
-		}
-	}
-
-	// 无 origin 时退化为路径 identity。
-	if err := os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[core]\n\tbare = false\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := FindRepo(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canon, _ := filepath.EvalSymlinks(repo)
-	want := "widget-" + sha256hex8("path:"+filepath.ToSlash(filepath.Clean(canon)))
-	if got.ID != want {
-		t.Fatalf("无 origin 时 repo-id = %q, 期望 %q", got.ID, want)
 	}
 }
 

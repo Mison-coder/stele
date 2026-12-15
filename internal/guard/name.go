@@ -12,21 +12,26 @@ import (
 // ErrInvalidName 表示文件名不合法。
 var ErrInvalidName = errors.New("非法文件名")
 
-// FileNameFor 按 <type>_<slug(name)>.md 生成文件名。
-func FileNameFor(typ, name string) string {
-	slug := fileSlug(name)
-	if slug == "" {
-		return typ + "_note.md"
+// IndexFileName 是 v0.1 的索引文件名，现在是保留名：不再读写，也不当作记忆。
+const IndexFileName = "MEMORY.md"
+
+// SlugLimit 是 slug 的最大字符数。
+const SlugLimit = 48
+
+// FileNameFor 按 <slug(title)>.md 生成文件名；标题里没有任何可用字符时退化为 note.md。
+func FileNameFor(title string) string {
+	if slug := Slug(title); slug != "" {
+		return slug + ".md"
 	}
-	return typ + "_" + slug + ".md"
+	return "note.md"
 }
 
-// fileSlug 保留字母（含中文）、数字与下划线，其余转下划线，最多 48 字。
-func fileSlug(name string) string {
+// Slug 保留中英文、数字与下划线，其余转下划线，最多 48 字。
+func Slug(name string) string {
 	var b strings.Builder
 	count := 0
 	for _, r := range name {
-		if count >= 48 {
+		if count >= SlugLimit {
 			break
 		}
 		switch {
@@ -38,10 +43,20 @@ func fileSlug(name string) string {
 			count++
 		}
 	}
-	return b.String()
+	return strings.Trim(b.String(), "_")
 }
 
-// ValidateFileName 只接受单段、以 .md 结尾、不含分隔符与 .. 且不是索引文件名。
+// IsReservedName 判断是否是保留文件名（大小写不敏感）。
+func IsReservedName(name string) bool {
+	return strings.EqualFold(name, IndexFileName)
+}
+
+// IsMemoryName 判断目录项是否是记忆文件：以 .md 结尾（大小写不敏感），且不是保留名。
+func IsMemoryName(name string) bool {
+	return strings.EqualFold(filepath.Ext(name), ".md") && !IsReservedName(name)
+}
+
+// ValidateFileName 只接受单段、以 .md 结尾、不含分隔符与 .. 且不是保留名的文件名。
 func ValidateFileName(name string) error {
 	switch {
 	case name == "":
@@ -52,10 +67,10 @@ func ValidateFileName(name string) error {
 		return fmt.Errorf("%w: 文件名不能包含 ..", ErrInvalidName)
 	case name != filepath.Base(name):
 		return fmt.Errorf("%w: 文件名必须是单段", ErrInvalidName)
-	case strings.EqualFold(name, IndexFileName):
+	case IsReservedName(name):
 		// 大小写不敏感的文件系统上 memory.md 与 MEMORY.md 是同一个文件，
-		// 精确比较会被绕过，进而把索引整体覆盖成主题文档。
-		return fmt.Errorf("%w: 不能直接操作索引文件 %s", ErrInvalidName, IndexFileName)
+		// 精确比较会被绕过；这个名字保留给 v0.1 的索引，不当作记忆。
+		return fmt.Errorf("%w: %s 是保留文件名", ErrInvalidName, IndexFileName)
 	case name != strings.TrimSpace(name):
 		return fmt.Errorf("%w: 文件名首尾不能有空白", ErrInvalidName)
 	case strings.ContainsAny(name, "\n\r\t"):
@@ -65,9 +80,6 @@ func ValidateFileName(name string) error {
 	}
 	return nil
 }
-
-// IndexFileName 是索引文件名，禁止作为主题文件。
-const IndexFileName = "MEMORY.md"
 
 // EnsureNoSymlink 从 root 逐级 Lstat 到 target，任何一级是软链都拒绝。
 func EnsureNoSymlink(root, target string) error {

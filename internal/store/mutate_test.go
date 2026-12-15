@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -17,293 +16,318 @@ func newTestScope(t *testing.T) *Scope {
 	return New(root, root).GlobalScope()
 }
 
-func sampleDoc() Doc {
-	return Doc{
-		Name:        "发版审批",
-		Description: "涉及生产发布时触发",
-		Type:        "project",
-		Body:        "发版前找小周审批。",
+func sampleAdd() AddRequest {
+	return AddRequest{
+		Title: "发版审批",
+		When:  "涉及生产发布时触发",
+		Body:  "发版前找小周审批。",
 	}
 }
 
-func TestWriteCreatesFileAndIndex(t *testing.T) {
+func TestAddCreatesFile(t *testing.T) {
 	sc := newTestScope(t)
-	doc := sampleDoc()
-	res, err := sc.Write(WriteRequest{File: "project_release.md", Doc: doc})
+	res, err := sc.Add(sampleAdd())
 	if err != nil {
-		t.Fatalf("Write: %v", err)
+		t.Fatalf("Add: %v", err)
 	}
-	if res.ETag == "" || len(res.ETag) != 12 {
-		t.Fatalf("etag = %q", res.ETag)
+	if res.File != "发版审批.md" {
+		t.Fatalf("文件名 = %q", res.File)
 	}
-	if res.IndexLines != 1 {
-		t.Fatalf("index lines = %d", res.IndexLines)
+	if len(res.ETag) != 12 {
+		t.Fatalf("etag = %q，期望 12 位", res.ETag)
 	}
-	data, err := os.ReadFile(sc.FilePath("project_release.md"))
-	if err != nil {
-		t.Fatal(err)
+	if res.Renamed {
+		t.Fatal("新建不应标记为改名")
 	}
-	if ETag(data) != res.ETag {
-		t.Fatal("返回的 etag 与落盘内容不一致")
-	}
-	index, err := sc.Index()
+	entry, err := sc.Read(res.File)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(index, "- [发版审批](project_release.md) — 涉及生产发布时触发") {
-		t.Fatalf("索引内容不对:\n%s", index)
+	if entry.Doc.Title != "发版审批" || entry.Doc.When != "涉及生产发布时触发" {
+		t.Fatalf("读回内容不对: %+v", entry.Doc)
+	}
+	if ETag([]byte(RenderDoc(entry.Doc))) != res.ETag {
+		t.Fatal("返回的 etag 与文件内容不一致")
 	}
 }
 
-func TestWriteRejectsOverwriteWithoutETag(t *testing.T) {
+func TestAddRequiresTitle(t *testing.T) {
 	sc := newTestScope(t)
-	if _, err := sc.Write(WriteRequest{File: "project_a.md", Doc: sampleDoc()}); err != nil {
+	if _, err := sc.Add(AddRequest{Body: "无标题"}); !errors.Is(err, ErrTitleRequired) {
+		t.Fatalf("err = %v, want ErrTitleRequired", err)
+	}
+}
+
+func TestAddDuplicateTitleIsRejected(t *testing.T) {
+	sc := newTestScope(t)
+	first, err := sc.Add(sampleAdd())
+	if err != nil {
 		t.Fatal(err)
 	}
-	doc := sampleDoc()
-	doc.Body = "改过的正文"
-
-	// 不带 --file 的重复写入（Update=false）视为新建，必须拒绝覆盖。
-	if _, err := sc.Write(WriteRequest{File: "project_a.md", Doc: doc}); !errors.Is(err, ErrFileExists) {
-		t.Fatalf("err = %v, want ErrFileExists", err)
+	_, err = sc.Add(sampleAdd())
+	if !errors.Is(err, ErrTitleExists) {
+		t.Fatalf("err = %v, want ErrTitleExists", err)
 	}
-	// 带 --file 但不带 etag。
-	if _, err := sc.Write(WriteRequest{File: "project_a.md", Doc: doc, Update: true}); !errors.Is(err, ErrETagRequired) {
+	var exists *TitleExistsError
+	if errors.As(err, &exists) {
+		if exists.File != first.File {
+			t.Fatalf("错误里应指向已有文件 %s，实际 %s", first.File, exists.File)
+		}
+		if exists.ETag != first.ETag {
+			t.Fatalf("错误里应带当前 etag %s，实际 %s", first.ETag, exists.ETag)
+		}
+	} else {
+		t.Fatal("错误类型应可取出文件名与 etag")
+	}
+}
+
+// 不同标题但同一个 slug 时，才用 -2 后缀区分。
+func TestAddSlugCollisionGetsSuffix(t *testing.T) {
+	sc := newTestScope(t)
+	a, err := sc.Add(AddRequest{Title: "a b", Body: "第一"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := sc.Add(AddRequest{Title: "a/b", Body: "第二"})
+	if err != nil {
+		t.Fatalf("slug 撞车应追加后缀而不是失败: %v", err)
+	}
+	if a.File != "a_b.md" || b.File != "a_b-2.md" {
+		t.Fatalf("文件名 = %q / %q", a.File, b.File)
+	}
+}
+
+func TestEditRequiresETagAndReportsCurrent(t *testing.T) {
+	sc := newTestScope(t)
+	res, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sc.Edit(EditRequest{File: res.File, Body: "新正文", SetBody: true})
+	if !errors.Is(err, ErrETagRequired) {
 		t.Fatalf("err = %v, want ErrETagRequired", err)
 	}
-	// 错误 etag。
-	err := func() error {
-		_, err := sc.Write(WriteRequest{File: "project_a.md", ETag: "deadbeef0000", Doc: doc, Update: true})
-		return err
-	}()
-	if !errors.Is(err, ErrETagMismatch) {
+	var req *ETagRequiredError
+	if errors.As(err, &req) && req.Current != res.ETag {
+		t.Fatalf("错误里应带当前 etag %s，实际 %q", res.ETag, req.Current)
+	}
+
+	if _, err := sc.Edit(EditRequest{File: res.File, ETag: "deadbeef0000", Body: "x", SetBody: true}); !errors.Is(err, ErrETagMismatch) {
 		t.Fatalf("err = %v, want ErrETagMismatch", err)
 	}
-	var mismatch *ETagMismatchError
-	if !errors.As(err, &mismatch) || len(mismatch.Current) != 12 {
-		t.Fatalf("当前 etag 未带回: %v", err)
-	}
-
-	entry, err := sc.Read("project_a.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sc.Write(WriteRequest{File: "project_a.md", ETag: entry.ETag, Doc: doc, Update: true}); err != nil {
-		t.Fatalf("正确 etag 应写入成功: %v", err)
-	}
-	updated, err := sc.Read("project_a.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated.ETag == entry.ETag {
-		t.Fatal("内容变了 etag 应当变")
-	}
-	if updated.Doc.Body != "改过的正文" {
-		t.Fatalf("body = %q", updated.Doc.Body)
-	}
-	if tops := strings.Count(mustIndex(t, sc), "(project_a.md)"); tops != 1 {
-		t.Fatalf("索引里出现 %d 次，want 1:\n%s", tops, mustIndex(t, sc))
-	}
 }
 
-func TestWriteUpdateMissingFile(t *testing.T) {
-	sc := newTestScope(t)
-	if _, err := sc.Write(WriteRequest{File: "project_missing.md", ETag: "aaaaaaaaaaaa", Doc: sampleDoc(), Update: true}); !errors.Is(err, ErrFileNotExists) {
-		t.Fatalf("err = %v, want ErrFileNotExists", err)
-	}
-}
-
-func TestRemoveRequiresMatchingETag(t *testing.T) {
-	sc := newTestScope(t)
-	res, err := sc.Write(WriteRequest{File: "project_b.md", Doc: sampleDoc()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sc.Remove("project_b.md", "000000000000"); !errors.Is(err, ErrETagMismatch) {
-		t.Fatalf("err = %v, want ErrETagMismatch", err)
-	}
-	if _, err := sc.Remove("project_b.md", ""); !errors.Is(err, ErrETagRequired) {
-		t.Fatalf("err = %v, want ErrETagRequired", err)
-	}
-	if _, err := os.Stat(sc.FilePath("project_b.md")); err != nil {
-		t.Fatalf("错误的 etag 不应删文件: %v", err)
-	}
-	if _, err := sc.Remove("project_b.md", res.ETag); err != nil {
-		t.Fatalf("Remove: %v", err)
-	}
-	if _, err := os.Stat(sc.FilePath("project_b.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("文件应已删除")
-	}
-	if strings.Contains(mustIndex(t, sc), "project_b.md") {
-		t.Fatalf("索引里还留着已删文件:\n%s", mustIndex(t, sc))
-	}
-}
-
-func TestWriteReportsIndexOverLimitWithoutTruncating(t *testing.T) {
+func TestEditBodyKeepsMetadataAndUnknownKeys(t *testing.T) {
 	sc := newTestScope(t)
 	if err := sc.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	lines := make([]string, 0, IndexMaxLines+5)
-	for i := 0; i < IndexMaxLines+5; i++ {
-		lines = append(lines, fmt.Sprintf("- [手工 %d](manual_%d.md)", i, i))
-	}
-	prefill := strings.Join(lines, "\n") + "\n"
-	if err := os.WriteFile(sc.IndexPath(), []byte(prefill), 0o600); err != nil {
+	// 人手写的文件：带自定义键，且 body 里有内容。
+	raw := "---\ntitle: 手写条目\nwhen: 手工触发\nreviewer: 小周\n---\n\n原始正文。\n"
+	path := filepath.Join(sc.Dir, "手写条目.md")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	res, err := sc.Write(WriteRequest{File: "project_new.md", Doc: sampleDoc()})
+	entry, err := sc.Read("手写条目.md")
 	if err != nil {
-		t.Fatalf("超限也应照常写入: %v", err)
+		t.Fatal(err)
 	}
-	if res.Warning == "" {
-		t.Fatal("超限应返回警告")
+	res, err := sc.Edit(EditRequest{File: "手写条目.md", ETag: entry.ETag, Body: "更新后的正文。", SetBody: true})
+	if err != nil {
+		t.Fatalf("Edit: %v", err)
 	}
-	index := mustIndex(t, sc)
-	if got := len(SplitIndexLines(index)); got != IndexMaxLines+6 {
-		t.Fatalf("索引行数 = %d, 不应被截断", got)
+	data, err := os.ReadFile(sc.FilePath(res.File))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(index, "(project_new.md)") {
-		t.Fatal("新条目没写进索引")
+	text := string(data)
+	if !strings.Contains(text, "reviewer: 小周") {
+		t.Fatalf("自定义 frontmatter 键被抹掉了:\n%s", text)
+	}
+	if !strings.Contains(text, "title: 手写条目") || !strings.Contains(text, "when: 手工触发") {
+		t.Fatalf("元数据应被继承:\n%s", text)
+	}
+	if !strings.Contains(text, "更新后的正文。") || strings.Contains(text, "原始正文。") {
+		t.Fatalf("正文没有替换:\n%s", text)
 	}
 }
 
-func TestConcurrentWritesKeepIndexConsistent(t *testing.T) {
+func TestEditOnlyWhenKeepsBody(t *testing.T) {
+	sc := newTestScope(t)
+	res, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.Edit(EditRequest{File: res.File, ETag: res.ETag, When: "新的触发条件", SetWhen: true}); err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+	entry, err := sc.Read(res.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Doc.When != "新的触发条件" {
+		t.Fatalf("when 没更新: %q", entry.Doc.When)
+	}
+	if !strings.Contains(entry.Doc.Body, "小周") {
+		t.Fatalf("正文被清空了: %q", entry.Doc.Body)
+	}
+}
+
+func TestEditRenameOnTitleChange(t *testing.T) {
+	sc := newTestScope(t)
+	res, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := sc.Edit(EditRequest{File: res.File, ETag: res.ETag, Title: "审批流程", SetTitle: true})
+	if err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+	if !out.Renamed || out.File != "审批流程.md" {
+		t.Fatalf("改标题应重命名，实际 renamed=%v file=%q", out.Renamed, out.File)
+	}
+	if _, err := os.Stat(sc.FilePath(res.File)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("旧文件应被删除")
+	}
+}
+
+func TestEditMissingFile(t *testing.T) {
+	sc := newTestScope(t)
+	_, err := sc.Edit(EditRequest{File: "nope.md", ETag: "aaaaaaaaaaaa", Body: "x", SetBody: true})
+	if !errors.Is(err, ErrFileNotExists) {
+		t.Fatalf("err = %v, want ErrFileNotExists", err)
+	}
+}
+
+func TestRemoveNeedsETag(t *testing.T) {
+	sc := newTestScope(t)
+	res, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sc.Remove(res.File, ""); !errors.Is(err, ErrETagRequired) {
+		t.Fatalf("err = %v, want ErrETagRequired", err)
+	}
+	if _, err := sc.Remove(res.File, "deadbeef0000"); !errors.Is(err, ErrETagMismatch) {
+		t.Fatalf("err = %v, want ErrETagMismatch", err)
+	}
+	if _, err := sc.Remove(res.File, res.ETag); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Stat(sc.FilePath(res.File)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("删除后文件仍在")
+	}
+}
+
+func TestAddRejectsSecrets(t *testing.T) {
+	sc := newTestScope(t)
+	_, err := sc.Add(AddRequest{Title: "泄漏", Body: "token: ghp_0123456789abcdefghijklmnopqrstuvwx"})
+	if !errors.Is(err, ErrSecret) {
+		t.Fatalf("err = %v, want ErrSecret", err)
+	}
+}
+
+// 并发 add 必须各得一个文件名，不能互相覆盖。
+func TestAddConcurrent(t *testing.T) {
 	sc := newTestScope(t)
 	const n = 20
-
 	var wg sync.WaitGroup
-	errs := make(chan error, n)
+	results := make([]*Result, n)
+	errs := make([]error, n)
 	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			doc := Doc{
-				Name:        fmt.Sprintf("并发条目 %02d", i),
-				Description: "并发写入测试",
-				Type:        "project",
-				Body:        strings.Repeat("正文", i+1),
-			}
-			_, err := sc.Write(WriteRequest{File: fmt.Sprintf("project_conc%02d.md", i), Doc: doc})
-			errs <- err
+			results[i], errs[i] = sc.Add(AddRequest{Title: fmt.Sprintf("并发条目 %02d", i), When: "并发", Body: fmt.Sprintf("第 %d 条", i)})
 		}(i)
 	}
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("并发写入失败: %v", err)
+	seen := map[string]bool{}
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("第 %d 个 add 失败: %v", i, errs[i])
 		}
+		if seen[results[i].File] {
+			t.Fatalf("出现重复文件名: %s", results[i].File)
+		}
+		seen[results[i].File] = true
 	}
-
 	entries, err := sc.List()
 	if err != nil {
-		t.Fatalf("List: %v", err)
+		t.Fatal(err)
 	}
 	if len(entries) != n {
 		t.Fatalf("文件数 = %d, want %d", len(entries), n)
 	}
-	index := mustIndex(t, sc)
-	if got := len(IndexTargets(index)); got != n {
-		t.Fatalf("索引条目 = %d, want %d:\n%s", got, n, index)
-	}
-	seen := make(map[string]bool, n)
-	for _, target := range IndexTargets(index) {
-		if seen[target] {
-			t.Fatalf("索引里 %s 重复出现", target)
-		}
-		seen[target] = true
-	}
-	for _, e := range entries {
-		data, err := os.ReadFile(sc.FilePath(e.File))
-		if err != nil {
-			t.Fatalf("%s 损坏: %v", e.File, err)
-		}
-		if ETag(data) != e.ETag {
-			t.Fatalf("%s etag 与内容不一致", e.File)
-		}
-		if !strings.HasPrefix(string(data), "---\nname: ") {
-			t.Fatalf("%s 内容被写坏:\n%s", e.File, data)
-		}
-	}
 }
 
-// 记忆目录本身是软链是合法用法（把 ~/.mem/global 链到私有仓库），应当正常读写。
-func TestWriteFollowsSymlinkedScopeRoot(t *testing.T) {
+func TestScopeRootSymlinkAllowedFileSymlinkRejected(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	if err := os.Symlink(outside, New(root, root).GlobalDir()); err != nil {
 		t.Skipf("当前环境不支持软链: %v", err)
 	}
 	sc := New(root, root).GlobalScope()
-	if _, err := sc.Write(WriteRequest{File: "project_x.md", Doc: sampleDoc()}); err != nil {
-		t.Fatalf("作用域根目录是软链时应允许写入: %v", err)
+	res, err := sc.Add(sampleAdd())
+	if err != nil {
+		t.Fatalf("记忆目录本身是软链时应允许写入: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(outside, "project_x.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(outside, res.File)); err != nil {
 		t.Fatalf("文件应落在软链指向的真实目录里: %v", err)
 	}
-}
 
-// 但目录内出现软链就必须拒绝：那是把写入引到记忆目录之外的路径。
-func TestWriteRejectsSymlinkInsideScope(t *testing.T) {
-	root := t.TempDir()
-	sc := New(root, root).GlobalScope()
-	if err := sc.Ensure(); err != nil {
+	sc2 := newTestScope(t)
+	if err := sc2.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(sc.Dir, "link.md")); err != nil {
+	if err := os.Symlink(t.TempDir(), filepath.Join(sc2.Dir, "link.md")); err != nil {
 		t.Skipf("当前环境不支持软链: %v", err)
 	}
-	if _, err := sc.Write(WriteRequest{File: "link.md", Doc: sampleDoc()}); err == nil {
-		t.Fatal("目标文件是软链时必须拒绝写入")
+	if _, err := sc2.Edit(EditRequest{File: "link.md", ETag: "x", Body: "y", SetBody: true}); err == nil {
+		t.Fatal("目标文件是软链时必须拒绝")
 	}
 }
 
-// 索引文件不能被大小写变体绕过：APFS 默认大小写不敏感，
-// memory.md 与 MEMORY.md 是同一个文件，覆盖它等于毁掉索引。
-func TestWriteRejectsIndexCaseVariants(t *testing.T) {
-	sc := New(t.TempDir(), t.TempDir()).GlobalScope()
-	if err := sc.Ensure(); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"memory.md", "Memory.md", "MEMORY.MD"} {
-		if _, err := sc.Write(WriteRequest{File: name, ETag: "x", Doc: sampleDoc(), Update: true}); err == nil {
-			t.Fatalf("%s 必须被拒绝", name)
-		}
-	}
-}
-
-func mustIndex(t *testing.T, sc *Scope) string {
-	t.Helper()
-	index, err := sc.Index()
+func TestFilePermissions(t *testing.T) {
+	sc := newTestScope(t)
+	res, err := sc.Add(sampleAdd())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return index
-}
-
-func TestFileAndDirPermissions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows 不使用 unix 权限位")
-	}
-	sc := newTestScope(t)
-	if _, err := sc.Write(WriteRequest{File: "project_perm.md", Doc: sampleDoc()}); err != nil {
+	fi, err := os.Stat(sc.FilePath(res.File))
+	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(path string, want os.FileMode) {
-		t.Helper()
-		fi, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := fi.Mode().Perm(); got != want {
-			t.Fatalf("%s 权限 = %o, want %o", path, got, want)
-		}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("文件权限 = %v, want 0600", fi.Mode().Perm())
 	}
-	check(sc.Dir, 0o700)
-	check(sc.FilePath("project_perm.md"), 0o600)
-	check(sc.IndexPath(), 0o600)
-	check(sc.FilePath(lockFileName), 0o600)
+	di, err := os.Stat(sc.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if di.Mode().Perm() != 0o700 {
+		t.Fatalf("目录权限 = %v, want 0700", di.Mode().Perm())
+	}
+}
+
+// 手写的无 frontmatter 文件也要能被识别：标题退到首个 "# " 行，when 退到首个非空正文行。
+func TestHandWrittenFileFallback(t *testing.T) {
+	sc := newTestScope(t)
+	if err := sc.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	raw := "# 部署窗口\n\n每周四晚上发布，避开白天高峰。\n"
+	if err := os.WriteFile(filepath.Join(sc.Dir, "部署窗口.md"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := sc.Read("部署窗口.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Doc.Title != "部署窗口" {
+		t.Fatalf("title = %q", entry.Doc.Title)
+	}
+	if !strings.Contains(entry.Doc.When, "每周四晚上发布") {
+		t.Fatalf("when 降级取值不对: %q", entry.Doc.When)
+	}
 }

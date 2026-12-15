@@ -39,7 +39,7 @@
 
 用 `HOME=/tmp/fakehome` 造了一个只含 `.agents/AGENTS.md` + `.agents/skills/mem/SKILL.md` 的假家目录，跑了 `omp render-system`：
 
-- `<repo-rules>` 段里出现 `<!-- mem:start -->` 整段规则（1 处，位于主档第 759 字节处，远小于 dsh 的 65536 预算）
+- `<repo-rules>` 段里出现 `<!-- mem:start -->` 整段规则（1 处，位于主档第 759 字节处，规则段本体 903 字节，远小于 dsh 的 65536 预算）
 - `<skills>` 清单里出现 `- mem: 跨 Agent 的持久记忆…`，说明 omp 直接读 `~/.agents/skills`
 
 其余四个是**文件级验证**，没有跑真实会话：Claude 走 `CLAUDE.md` 的 `@import`、Codex 与 dsh 走 `~/.codex/AGENTS.md` / `~/.dsh/AGENTS.md` 软链，三者都指向同一份文件，路径解析已逐个确认（`readlink` 全部指向 `~/.agents/AGENTS.md`）。agy 本机未安装，无法验证。

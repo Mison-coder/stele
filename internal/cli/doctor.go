@@ -4,11 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"mem/internal/guard"
 	"mem/internal/store"
 )
+
+// maxMemoryBytes 是单条记忆的体积上限（体检阈值，不阻止写入）。
+const maxMemoryBytes = 64 * 1024
 
 type doctorIssue struct {
 	Scope  string `json:"scope"`
@@ -18,7 +22,7 @@ type doctorIssue struct {
 }
 
 func (c *ctx) runDoctor(argv []string) int {
-	p, err := parseFlags(flagSpec{"scope": true, "fix": false, "json": false}, argv)
+	p, err := parseFlags(flagSpec{"scope": true, "json": false}, argv)
 	if err != nil {
 		return c.usage("%v", err)
 	}
@@ -35,7 +39,7 @@ func (c *ctx) runDoctor(argv []string) int {
 
 	issues := make([]doctorIssue, 0)
 	for _, sc := range scopes {
-		items, err := c.checkScope(sc, p.boolean("fix"))
+		items, err := c.checkScope(sc)
 		if err != nil {
 			return c.fail("%v", err)
 		}
@@ -56,7 +60,8 @@ func (c *ctx) runDoctor(argv []string) int {
 	return 0
 }
 
-func (c *ctx) checkScope(sc *store.Scope, fix bool) ([]doctorIssue, error) {
+// checkScope 只读地检查一个作用域：不落盘、不加锁、不改任何东西。
+func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 	if fi, err := os.Stat(sc.Dir); err != nil || !fi.IsDir() {
 		return nil, nil
 	}
@@ -64,49 +69,36 @@ func (c *ctx) checkScope(sc *store.Scope, fix bool) ([]doctorIssue, error) {
 	if err != nil {
 		return nil, err
 	}
-	index, err := sc.Index()
-	if err != nil {
-		return nil, err
-	}
-	if fix {
-		// 重建索引会整段覆盖 MEMORY.md，必须和写路径抢同一把目录锁，
-		// 否则并发 write 的行会被抹掉。
-		unlock, lerr := sc.Lock()
-		if lerr != nil {
-			return nil, lerr
-		}
-		index = rebuildIndex(entries)
-		_, _, werr := sc.WriteIndex(index)
-		unlock()
-		if werr != nil {
-			return nil, werr
-		}
-	}
 
 	issues := make([]doctorIssue, 0)
 	report := func(file, kind, detail string) {
 		issues = append(issues, doctorIssue{Scope: string(sc.Kind), File: file, Kind: kind, Detail: detail})
 	}
 
-	if lines := len(store.SplitIndexLines(index)); lines > store.IndexMaxLines {
-		report(store.IndexFileName, "oversize", fmt.Sprintf("索引超过 %d 行上限（当前 %d 行）", store.IndexMaxLines, lines))
-	}
-	if size := len(index); size > store.IndexMaxBytes {
-		report(store.IndexFileName, "oversize", fmt.Sprintf("索引超过 %d KB 上限（当前 %d 字节）", store.IndexMaxBytes/1024, size))
-	}
-
-	registered := make(map[string]bool)
-	for _, target := range store.IndexTargets(index) {
-		registered[target] = true
-	}
-	present := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		present[e.File] = true
-		if !registered[e.File] {
-			report(e.File, "unregistered", "未在 "+store.IndexFileName+" 登记")
+	// 保留名（如 MEMORY.md）不会被 List 收录，这里单独点出来，避免用户以为它还在生效。
+	if dirents, derr := os.ReadDir(sc.Dir); derr == nil {
+		for _, de := range dirents {
+			if de.IsDir() || !strings.EqualFold(filepath.Ext(de.Name()), ".md") {
+				continue
+			}
+			if guard.IsReservedName(de.Name()) {
+				report(de.Name(), "reserved", "文件名是 v0.1 的索引保留名，不会被当作记忆")
+			}
 		}
-		if !e.Doc.HasFrontmatter {
-			report(e.File, "no_frontmatter", "文件缺少 frontmatter")
+	}
+	for _, e := range entries {
+		stem := strings.TrimSuffix(e.File, filepath.Ext(e.File))
+		if e.Doc.StoredTitle == "" && store.HeadingText(e.Doc.Body) == "" {
+			report(e.File, "no_title", "缺标题：没有 frontmatter title，也没有 `# 标题` 行（当前回退到文件名）")
+		}
+		if e.Doc.When == "" {
+			report(e.File, "no_when", "缺 when：没有 frontmatter when，正文里也没有非空非标题行")
+		}
+		if e.Size > maxMemoryBytes {
+			report(e.File, "oversize", fmt.Sprintf("单文件超过 64KB（当前 %d 字节）", e.Size))
+		}
+		if reason := badNameReason(e.File, stem); reason != "" {
+			report(e.File, "bad_name", reason)
 		}
 		raw, err := sc.Raw(e.File)
 		if err != nil {
@@ -116,23 +108,18 @@ func (c *ctx) checkScope(sc *store.Scope, fix bool) ([]doctorIssue, error) {
 			report(e.File, "secret", fmt.Sprintf("命中密钥规则 %s（第 %d 行）", finding.Rule, finding.Line))
 		}
 	}
-	for _, target := range store.IndexTargets(index) {
-		if !present[target] {
-			report(store.IndexFileName, "dangling", fmt.Sprintf("索引指向不存在的文件 %s", target))
-		}
-	}
 	return issues, nil
 }
 
-// rebuildIndex 从目录里的 .md 扫描生成索引内容。
-func rebuildIndex(entries []store.Entry) string {
-	lines := make([]string, 0, len(entries))
-	for _, e := range entries {
-		lines = append(lines, store.IndexLine(e.Doc.Name, e.File, e.Doc.Description))
+// badNameReason 判断文件名是否符合 <slug>.md，返回一句人话或空串。
+func badNameReason(name, stem string) string {
+	switch {
+	case guard.IsReservedName(name):
+		return "文件名是 v0.1 的索引保留名，不会被当作记忆"
+	case len([]rune(stem)) > guard.SlugLimit:
+		return fmt.Sprintf("文件名超过 %d 字（当前 %d 字）", guard.SlugLimit, len([]rune(stem)))
+	case guard.Slug(stem) != stem:
+		return "文件名不规范：建议改成 <slug>.md，例如 " + guard.Slug(stem) + ".md"
 	}
-	content := strings.Join(lines, "\n")
-	if content != "" {
-		content += "\n"
-	}
-	return content
+	return ""
 }

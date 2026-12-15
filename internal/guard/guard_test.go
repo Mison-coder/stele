@@ -60,21 +60,20 @@ func TestStripPrivate(t *testing.T) {
 }
 
 func TestFileNameFor(t *testing.T) {
-	cases := []struct{ typ, name, want string }{
-		{"project", "发版审批人约定", "project_发版审批人约定.md"},
-		{"user", "my pref/v2", "user_my_pref_v2.md"},
-		{"feedback", "", "feedback_note.md"},
-		{"reference", "a b", "reference_a_b.md"},
+	cases := []struct{ name, want string }{
+		{"发版审批人约定", "发版审批人约定.md"},
+		{"my pref/v2", "my_pref_v2.md"},
+		{"a b", "a_b.md"},
+		{"", "note.md"},
 	}
 	for _, c := range cases {
-		if got := FileNameFor(c.typ, c.name); got != c.want {
-			t.Errorf("FileNameFor(%q,%q) = %q, want %q", c.typ, c.name, got, c.want)
+		if got := FileNameFor(c.name); got != c.want {
+			t.Errorf("FileNameFor(%q) = %q, want %q", c.name, got, c.want)
 		}
 	}
 
-	long := FileNameFor("project", strings.Repeat("长", 80))
-	base := strings.TrimSuffix(strings.TrimPrefix(long, "project_"), ".md")
-	if n := len([]rune(base)); n != 48 {
+	long := FileNameFor(strings.Repeat("长", 80))
+	if n := len([]rune(strings.TrimSuffix(long, ".md"))); n != 48 {
 		t.Fatalf("slug 长度 = %d, want 48", n)
 	}
 }

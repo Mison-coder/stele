@@ -13,7 +13,7 @@ import (
 )
 
 // Version 是 CLI 版本号。
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 var (
 	stdout io.Writer = os.Stdout
@@ -69,14 +69,18 @@ func (c *ctx) dispatch(argv []string) int {
 		return c.runLs(rest, false)
 	case "cat":
 		return c.runCat(rest)
-	case "write":
-		return c.runWrite(rest)
+	case "add":
+		return c.runAdd(rest)
+	case "edit":
+		return c.runEdit(rest)
 	case "rm":
 		return c.runRm(rest)
 	case "find":
 		return c.runFind(rest)
 	case "doctor":
 		return c.runDoctor(rest)
+	case "write":
+		return c.usage("write 已拆成两个动词：新建用 mem add，更新用 mem edit")
 	default:
 		return c.usage("未知命令 %q", cmd)
 	}
@@ -91,13 +95,6 @@ func (c *ctx) usage(format string, a ...any) int {
 	fmt.Fprintf(c.errw, "错误: "+format+"\n", a...)
 	fmt.Fprintln(c.errw, "用 mem help 查看用法")
 	return 2
-}
-
-func (c *ctx) warn(msg string) {
-	if msg == "" {
-		return
-	}
-	fmt.Fprintf(c.errw, "警告: %s\n", msg)
 }
 
 func (c *ctx) writeJSON(v any) int {
@@ -134,6 +131,21 @@ func (c *ctx) scopesFor(name string) ([]*store.Scope, error) {
 	default:
 		return nil, errBadScope
 	}
+}
+
+// singleScope 解析只允许一个作用域的写操作参数。
+func (c *ctx) singleScope(name string) (*store.Scope, int) {
+	if name == "all" {
+		return nil, c.usage("%v（写操作只能指定 project 或 global）", errBadScope)
+	}
+	scopes, err := c.scopesFor(name)
+	if err != nil {
+		if errors.Is(err, errBadScope) {
+			return nil, c.usage("%v", err)
+		}
+		return nil, c.fail("%v", err)
+	}
+	return scopes[0], 0
 }
 
 func dayIndex(t time.Time) int {

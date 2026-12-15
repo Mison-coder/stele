@@ -53,8 +53,7 @@ func (s *Store) Scope(kind Kind) (*Scope, error) {
 	return s.ProjectScope()
 }
 
-// Lock 获取作用域目录锁，返回解锁函数。供 CLI 的批量操作（如 doctor --fix）
-// 与写路径共用同一把锁。
+// Lock 获取作用域目录锁，返回解锁函数。写路径与它共用同一把锁。
 func (sc *Scope) Lock() (func(), error) {
 	lock, err := acquireLock(sc.Dir)
 	if err != nil {
@@ -68,12 +67,7 @@ func (sc *Scope) Ensure() error {
 	return os.MkdirAll(sc.Dir, 0o700)
 }
 
-// IndexPath 是索引文件路径。
-func (sc *Scope) IndexPath() string {
-	return filepath.Join(sc.Dir, IndexFileName)
-}
-
-// Entry 是目录里一个主题文件的读取结果。
+// Entry 是目录里一份记忆的读取结果。
 type Entry struct {
 	File  string
 	Doc   Doc
@@ -82,35 +76,18 @@ type Entry struct {
 	Size  int
 }
 
+// ID 是去掉 .md 后缀的文件名，也是用户输入时用的标识。
+func (e Entry) ID() string {
+	return strings.TrimSuffix(e.File, filepath.Ext(e.File))
+}
+
 // FilePath 返回该文件的绝对路径。
 func (sc *Scope) FilePath(file string) string {
 	return filepath.Join(sc.Dir, file)
 }
 
-// Index 读取索引内容；不存在时返回空串。
-func (sc *Scope) Index() (string, error) {
-	data, err := os.ReadFile(sc.IndexPath())
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
-		}
-		return "", fmt.Errorf("读取索引失败: %w", err)
-	}
-	return string(data), nil
-}
-
-// WriteIndex 原子写索引并返回行数与超限警告。
-func (sc *Scope) WriteIndex(content string) (int, string, error) {
-	if err := sc.Ensure(); err != nil {
-		return 0, "", err
-	}
-	if err := WriteFileAtomic(sc.IndexPath(), []byte(content)); err != nil {
-		return 0, "", fmt.Errorf("写入索引失败: %w", err)
-	}
-	return len(SplitIndexLines(content)), IndexWarning(content), nil
-}
-
-// List 扫描目录里的主题文件，按文件名排序。
+// List 扫描目录里的记忆文件，按 mtime 倒序（最近的在前），同时间按文件名升序。
+// 目录里任何 *.md（保留名除外）都是一条记忆，没有索引需要对齐。
 func (sc *Scope) List() ([]Entry, error) {
 	dirents, err := os.ReadDir(sc.Dir)
 	if err != nil {
@@ -122,7 +99,7 @@ func (sc *Scope) List() ([]Entry, error) {
 	entries := make([]Entry, 0, len(dirents))
 	for _, de := range dirents {
 		name := de.Name()
-		if de.IsDir() || strings.HasPrefix(name, ".") || name == IndexFileName || !strings.HasSuffix(name, ".md") {
+		if de.IsDir() || strings.HasPrefix(name, ".") || !guard.IsMemoryName(name) {
 			continue
 		}
 		entry, err := sc.readEntry(name)
@@ -131,13 +108,18 @@ func (sc *Scope) List() ([]Entry, error) {
 		}
 		entries = append(entries, *entry)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].File < entries[j].File })
+	sort.Slice(entries, func(i, j int) bool {
+		if !entries[i].MTime.Equal(entries[j].MTime) {
+			return entries[i].MTime.After(entries[j].MTime)
+		}
+		return entries[i].File < entries[j].File
+	})
 	return entries, nil
 }
 
-// Read 读取单个主题文件；文件名不合法或不存在都返回错误。
+// Read 读取单个记忆文件。
 func (sc *Scope) Read(file string) (*Entry, error) {
-	if err := guard.ValidateFileName(file); err != nil {
+	if err := validateReadName(file); err != nil {
 		return nil, err
 	}
 	return sc.readEntry(file)
@@ -145,6 +127,9 @@ func (sc *Scope) Read(file string) (*Entry, error) {
 
 // Raw 返回文件原始字节，供体检扫描密钥。
 func (sc *Scope) Raw(file string) ([]byte, error) {
+	if err := validateReadName(file); err != nil {
+		return nil, err
+	}
 	return os.ReadFile(sc.FilePath(file))
 }
 
@@ -165,4 +150,24 @@ func (sc *Scope) readEntry(file string) (*Entry, error) {
 		MTime: fi.ModTime(),
 		Size:  len(data),
 	}, nil
+}
+
+// validateReadName 只要求「单段 + .md 后缀」。手写文件的名字可能不合 slug 规范，
+// 但它们也是记忆，读得出来比读不出来重要；不规范由 doctor 报告。
+func validateReadName(name string) error {
+	switch {
+	case name == "":
+		return fmt.Errorf("%w: 文件名为空", guard.ErrInvalidName)
+	case strings.ContainsAny(name, `/\`):
+		return fmt.Errorf("%w: 文件名不能包含路径分隔符", guard.ErrInvalidName)
+	case name == "." || name == "..":
+		return fmt.Errorf("%w: 文件名不能是 %s", guard.ErrInvalidName, name)
+	case name != filepath.Base(name):
+		return fmt.Errorf("%w: 文件名必须是单段", guard.ErrInvalidName)
+	case guard.IsReservedName(name):
+		return fmt.Errorf("%w: %s 是保留文件名", guard.ErrInvalidName, guard.IndexFileName)
+	case !strings.EqualFold(filepath.Ext(name), ".md"):
+		return fmt.Errorf("%w: 文件名必须以 .md 结尾", guard.ErrInvalidName)
+	}
+	return nil
 }

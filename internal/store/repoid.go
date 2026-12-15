@@ -19,7 +19,7 @@ type Repo struct {
 	MainRoot string
 	// CommonDir 是 git common dir，通常是 <主根>/.git。
 	CommonDir string
-	// ID 是 <主根名 slug>-<identity 的 sha256 前 8 位>。
+	// ID 是 <主根名 slug>-<identity 的 sha256 前 10 位>。
 	ID string
 }
 
@@ -100,7 +100,7 @@ func resolveCommonDir(dotGit string) (string, string, error) {
 }
 
 func repoID(mainRoot, commonDir string) (string, error) {
-	// 无 origin 时的 identity 必须与上游逐字节一致：先解析软链，只在 Windows 上小写。
+	// 无 origin 时的 identity 用真实路径：先解析软链，只在 Windows 上小写。
 	canonical := mainRoot
 	if resolved, err := filepath.EvalSymlinks(mainRoot); err == nil {
 		canonical = resolved
@@ -117,7 +117,7 @@ func repoID(mainRoot, commonDir string) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256([]byte(identity))
-	return dirSlug(filepath.Base(mainRoot)) + "-" + hex.EncodeToString(sum[:])[:8], nil
+	return dirSlug(filepath.Base(mainRoot)) + "-" + hex.EncodeToString(sum[:])[:10], nil
 }
 
 // originURL 从 git config 文本里取 [remote "origin"] 的第一条 url。
@@ -172,8 +172,7 @@ func NormalizeRemoteURL(raw string) string {
 	return strings.ToLower(u)
 }
 
-// dirSlug 把目录名压成 [a-z0-9-] 形式的 slug。
-// 与上游 SMem 的 sanitizeIDSegment 逐字节一致：先小写，只保留 a-z0-9。
+// dirSlug 把目录名压成 [a-z0-9-] 形式的 slug：先小写，只保留 a-z0-9。
 func dirSlug(name string) string {
 	var b strings.Builder
 	dash := false

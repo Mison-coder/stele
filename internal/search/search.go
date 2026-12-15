@@ -8,10 +8,10 @@ import (
 
 // Doc 是一个可检索条目。
 type Doc struct {
-	File        string
-	Name        string
-	Description string
-	Body        string
+	File  string
+	Title string
+	When  string
+	Body  string
 }
 
 // Hit 是一条结果，Index 指向调用方传入的切片下标。
@@ -37,10 +37,10 @@ func Rank(query string, docs []Doc) []Hit {
 }
 
 const (
-	weightName        = 5
-	weightDescription = 3
-	weightFile        = 2
-	weightBody        = 1
+	weightTitle = 5
+	weightWhen  = 3
+	weightFile  = 2
+	weightBody  = 1
 )
 
 // Score 先按字段权重累积命中，再乘以查询覆盖率。
@@ -54,8 +54,8 @@ func Score(queryTokens []string, d Doc) float64 {
 		weight float64
 		values map[string]bool
 	}{
-		{weightName, tokenSet(d.Name)},
-		{weightDescription, tokenSet(d.Description)},
+		{weightTitle, tokenSet(d.Title)},
+		{weightWhen, tokenSet(d.When)},
 		{weightFile, tokenSet(d.File)},
 		{weightBody, tokenSet(d.Body)},
 	}

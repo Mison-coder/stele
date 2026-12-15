@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"strings"
 
 	"mem/internal/store"
@@ -11,9 +12,21 @@ import (
 
 const maxCatFiles = 5
 
-type catEntry struct {
-	scope string
-	entry store.Entry
+// fileNameOf 把用户输入的 ID 归一成文件名：没带 .md 后缀就补上。
+func fileNameOf(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	if strings.EqualFold(filepath.Ext(id), ".md") {
+		return id
+	}
+	return id + ".md"
+}
+
+type catItem struct {
+	itemJSON
+	Body string `json:"body"`
 }
 
 func (c *ctx) runCat(argv []string) int {
@@ -22,10 +35,10 @@ func (c *ctx) runCat(argv []string) int {
 		return c.usage("%v", err)
 	}
 	if len(p.pos) == 0 {
-		return c.usage("cat 需要至少一个文件名")
+		return c.usage("cat 需要至少一个 ID")
 	}
 	if len(p.pos) > maxCatFiles {
-		return c.usage("一次最多读取 %d 个文件（收到 %d 个）", maxCatFiles, len(p.pos))
+		return c.usage("一次最多读取 %d 条（收到 %d 个）", maxCatFiles, len(p.pos))
 	}
 	scopes, err := c.scopesFor(p.str("scope", "all"))
 	if err != nil {
@@ -35,47 +48,43 @@ func (c *ctx) runCat(argv []string) int {
 		return c.fail("%v", err)
 	}
 
-	found := make([]catEntry, 0, len(p.pos))
-	for _, name := range p.pos {
-		entry, scope, ok, err := lookupFile(scopes, name)
+	type found struct {
+		scope *store.Scope
+		entry store.Entry
+	}
+	hits := make([]found, 0, len(p.pos))
+	for _, arg := range p.pos {
+		entry, scope, ok, err := lookupFile(scopes, fileNameOf(arg))
 		if err != nil {
 			return c.fail("%v", err)
 		}
 		if !ok {
-			return c.fail("文件不存在：%s（%s 现有：%s）", name, describeScopes(scopes), listFiles(scopes))
+			return c.fail("记忆不存在：%s（%s 现有：%s）", arg, describeScopes(scopes), listFiles(scopes))
 		}
-		found = append(found, catEntry{scope: string(scope.Kind), entry: *entry})
+		hits = append(hits, found{scope: scope, entry: *entry})
 	}
 
 	if p.boolean("json") {
-		entries := make([]map[string]any, 0, len(found))
-
-		for _, item := range found {
-			entries = append(entries, map[string]any{
-				"scope":       item.scope,
-				"file":        item.entry.File,
-				"name":        item.entry.Doc.Name,
-				"description": item.entry.Doc.Description,
-				"type":        item.entry.Doc.Type,
-				"age":         ageOf(item.entry.MTime),
-				"etag":        item.entry.ETag,
-				"body":        item.entry.Doc.Body,
-			})
+		items := make([]catItem, 0, len(hits))
+		for _, hit := range hits {
+			item := catItem{itemJSON: itemFor(hit.scope, hit.entry), Body: hit.entry.Doc.Body}
+			items = append(items, item)
 		}
-		return c.writeJSON(entries)
+		return c.writeJSON(items)
 	}
 
-	for i, item := range found {
+	for i, hit := range hits {
 		if i > 0 {
 			fmt.Fprint(c.out, "\n---\n")
 		}
-		doc := item.entry.Doc
-		fmt.Fprintf(c.out, "# %s (%s/%s)\n", doc.Name, item.scope, item.entry.File)
-		fmt.Fprintf(c.out, "type: %s | age: %s | etag: %s\n", dashIfEmpty(doc.Type), ageOf(item.entry.MTime), item.entry.ETag)
-		fmt.Fprintf(c.out, "description: %s\n", doc.Description)
-		fmt.Fprint(c.out, "\n")
+		doc := hit.entry.Doc
+		fmt.Fprintf(c.out, "# %s (%s/%s)\n", doc.Title, hit.scope.Kind, hit.entry.File)
+		fmt.Fprintf(c.out, "etag: %s | age: %s\n", hit.entry.ETag, ageOf(hit.entry.MTime))
+		if doc.When != "" {
+			fmt.Fprintf(c.out, "when: %s\n", doc.When)
+		}
 		if doc.Body != "" {
-			fmt.Fprint(c.out, doc.Body+"\n")
+			fmt.Fprint(c.out, "\n"+doc.Body+"\n")
 		}
 	}
 	return 0
@@ -104,11 +113,11 @@ func listFiles(scopes []*store.Scope) string {
 			continue
 		}
 		for _, e := range entries {
-			names = append(names, e.File)
+			names = append(names, e.ID())
 		}
 	}
 	if len(names) == 0 {
-		return "（暂无文件）"
+		return "（暂无记忆）"
 	}
 	return strings.Join(names, ", ")
 }

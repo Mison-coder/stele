@@ -7,78 +7,179 @@ import (
 
 func TestRenderAndParseRoundTrip(t *testing.T) {
 	doc := Doc{
-		Name:           "生产发版审批人约定",
-		Description:    "涉及生产发布、上线交接或部署审批时触发",
-		Type:           "project",
-		Body:           "本项目每次生产发版前必须由小周审批放行。\n\n**Why:** 2026-11-23 起由小周接替。",
-		HasFrontmatter: true,
+		Title: "生产发版审批人约定",
+		When:  "涉及生产发布、上线交接或部署审批时触发",
+		Body:  "本项目每次生产发版前必须由小周审批放行。\n\n**Why:** 2026-11-23 起由小周接替。",
 	}
 	rendered := RenderDoc(doc)
-	if !strings.HasPrefix(rendered, "---\nname: 生产发版审批人约定\ndescription: ") {
-		t.Fatalf("字段顺序不对:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "\ntype: project\n---\n\n") {
-		t.Fatalf("frontmatter 结构不对:\n%s", rendered)
+	want := "---\ntitle: 生产发版审批人约定\nwhen: 涉及生产发布、上线交接或部署审批时触发\n---\n\n本项目每次生产发版前必须由小周审批放行。\n\n**Why:** 2026-11-23 起由小周接替。\n"
+	if rendered != want {
+		t.Fatalf("渲染结果不对:\ngot:\n%s\nwant:\n%s", rendered, want)
 	}
 	if RenderDoc(doc) != rendered {
 		t.Fatal("RenderDoc 不稳定")
 	}
 
-	parsed := ParseDoc("project_x.md", rendered)
-	if parsed != doc {
-		t.Fatalf("往返不一致: %#v != %#v", parsed, doc)
+	parsed := ParseDoc("生产发版审批人约定.md", rendered)
+	if parsed.Title != doc.Title || parsed.When != doc.When || parsed.Body != doc.Body {
+		t.Fatalf("往返不一致: %#v", parsed)
 	}
-	if !parsed.HasFrontmatter {
-		t.Fatal("应当识别出 frontmatter")
+	if !parsed.HasFrontmatter || parsed.StoredTitle != doc.Title || parsed.StoredWhen != doc.When {
+		t.Fatalf("frontmatter 识别不对: %#v", parsed)
+	}
+	if parsed.HasFrontmatter != true || len(parsed.FrontmatterLines()) != 2 {
+		t.Fatalf("frontmatter 行 = %v", parsed.FrontmatterLines())
 	}
 }
 
-func TestParseDocWithoutFrontmatter(t *testing.T) {
-	body := "手工写的记忆首行\n第二行\n\n第三段"
-	parsed := ParseDoc("user_handnote.md", body)
+func TestRenderOmitsEmptyFields(t *testing.T) {
+	// 两个字段都可省略：add 没给 when 时不该写一行空 when。
+	got := RenderDoc(Doc{Title: "只有标题", Body: "正文"})
+	if got != "---\ntitle: 只有标题\n---\n\n正文\n" {
+		t.Fatalf("got:\n%s", got)
+	}
+	// 连标题都没有时，不生成空的 frontmatter。
+	if got := RenderDoc(Doc{Body: "纯正文"}); got != "纯正文\n" {
+		t.Fatalf("got:\n%s", got)
+	}
+}
+
+func TestParseDocDegradesToHeadingAndFileName(t *testing.T) {
+	content := "# 发版审批人\n\n涉及生产发布时触发\n\n细节在 docs/deploy.md\n"
+	parsed := ParseDoc("随便的名字.md", content)
 	if parsed.HasFrontmatter {
 		t.Fatal("不应识别出 frontmatter")
 	}
-	if parsed.Name != "user_handnote" {
-		t.Fatalf("name = %q", parsed.Name)
+	if parsed.Title != "发版审批人" {
+		t.Fatalf("标题应退化到首个 # 标题: %q", parsed.Title)
 	}
-	if parsed.Description != "手工写的记忆首行" {
-		t.Fatalf("description = %q", parsed.Description)
+	if parsed.When != "涉及生产发布时触发" {
+		t.Fatalf("when 应退化到首个非空非标题行: %q", parsed.When)
 	}
-	if parsed.Type != "" {
-		t.Fatalf("type = %q, want empty", parsed.Type)
+
+	plain := ParseDoc("文件名兜底.md", "第一行就是 when\n")
+	if plain.Title != "文件名兜底" {
+		t.Fatalf("标题应退化到文件名: %q", plain.Title)
 	}
-	if parsed.Body != body {
-		t.Fatalf("body = %q", parsed.Body)
+	if plain.When != "第一行就是 when" {
+		t.Fatalf("when = %q", plain.When)
+	}
+
+	onlyHeading := ParseDoc("空正文.md", "## 只有小标题\n")
+	if onlyHeading.When != "" {
+		t.Fatalf("没有非标题行时 when 应为空: %q", onlyHeading.When)
+	}
+	if onlyHeading.Title != "只有小标题" {
+		t.Fatalf("标题 = %q", onlyHeading.Title)
 	}
 }
 
-func TestParseDocToleratesCRLFAndExtraFields(t *testing.T) {
-	content := "\ufeff---\r\nname: 标题\r\ndescription: 描述\r\norigin: imported\r\ntype: user\r\n---\r\n\r\n正文第一行\r\n正文第二行"
+func TestParseDocAcceptsAliasKeys(t *testing.T) {
+	content := "---\nname: 旧名字\ndescription: 旧触发条件\n---\n\n正文\n"
 	parsed := ParseDoc("x.md", content)
-	if parsed.Name != "标题" || parsed.Description != "描述" || parsed.Type != "user" {
-		t.Fatalf("解析结果不对: %#v", parsed)
+	if parsed.Title != "旧名字" || parsed.When != "旧触发条件" {
+		t.Fatalf("别名没有生效: %#v", parsed)
+	}
+	// 写回时收敛到 title / when 两个规范键。
+	out := RenderDoc(parsed)
+	if !strings.HasPrefix(out, "---\ntitle: 旧名字\nwhen: 旧触发条件\n---\n") {
+		t.Fatalf("别名没有归一:\n%s", out)
+	}
+
+	desc := ParseDoc("y.md", "---\ntitle: T\ndesc: 用 desc 写的场景\n---\n\n正文\n")
+	if desc.When != "用 desc 写的场景" {
+		t.Fatalf("desc 别名没有生效: %#v", desc)
+	}
+}
+
+// 人写的自定义键必须逐字节保留，且行序不能被打乱。
+func TestParseAndRenderKeepsUnknownKeysInOrder(t *testing.T) {
+	content := "---\n" +
+		"title: 旧标题\n" +
+		"owner: 小周\n" +
+		"tags:\n" +
+		"  - 发版\n" +
+		"# 这一行是注释\n" +
+		"when: 旧场景\n" +
+		"custom: value:with:colons\n" +
+		"---\n\n正文\n"
+	doc := ParseDoc("x.md", content)
+	// 模拟 edit 只改 title、其余继承原值。
+	doc.Title = "新标题"
+	doc.When = doc.StoredWhen
+	out := RenderDoc(doc)
+
+	want := "---\n" +
+		"title: 新标题\n" +
+		"owner: 小周\n" +
+		"tags:\n" +
+		"  - 发版\n" +
+		"# 这一行是注释\n" +
+		"when: 旧场景\n" +
+		"custom: value:with:colons\n" +
+		"---\n\n正文\n"
+	if out != want {
+		t.Fatalf("未知键没有原样保留:\ngot:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+func TestRenderInsertsMissingKeyAfterTitle(t *testing.T) {
+	doc := ParseDoc("x.md", "---\ntitle: 标题\nowner: 小周\n---\n\n正文\n")
+	doc.When = "新增的场景"
+	out := RenderDoc(doc)
+	want := "---\ntitle: 标题\nwhen: 新增的场景\nowner: 小周\n---\n\n正文\n"
+	if out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+
+	both := ParseDoc("y.md", "---\nowner: 小周\n---\n\n正文\n")
+	both.Title, both.When = "新标题", "新场景"
+	if got := RenderDoc(both); !strings.HasPrefix(got, "---\ntitle: 新标题\nwhen: 新场景\nowner: 小周\n---\n") {
+		t.Fatalf("两个键都应补在开头:\n%s", got)
+	}
+}
+
+func TestParseDocToleratesCRLF(t *testing.T) {
+	content := "\ufeff---\r\ntitle: 标题\r\nwhen: 场景\r\nowner: 小周\r\n---\r\n\r\n正文第一行\r\n正文第二行"
+	parsed := ParseDoc("x.md", content)
+	if parsed.Title != "标题" || parsed.When != "场景" {
+		t.Fatalf("CRLF 解析不对: %#v", parsed)
 	}
 	if parsed.Body != "正文第一行\n正文第二行" {
 		t.Fatalf("body = %q", parsed.Body)
 	}
+	if lines := parsed.FrontmatterLines(); len(lines) != 3 || strings.Contains(lines[0], "\r") {
+		t.Fatalf("frontmatter 行未去掉 CR: %q", lines)
+	}
 }
 
-func TestParseDocTruncatesDerivedDescription(t *testing.T) {
+func TestParseDocTruncatesDerivedWhen(t *testing.T) {
 	long := strings.Repeat("很", 200)
 	parsed := ParseDoc("note.md", long)
-	if got := []rune(parsed.Description); len(got) != DescriptionLimit {
-		t.Fatalf("description 长度 = %d, want %d", len(got), DescriptionLimit)
+	if got := []rune(parsed.When); len(got) != WhenLimit {
+		t.Fatalf("when 长度 = %d, want %d", len(got), WhenLimit)
 	}
 }
 
 func TestParseDocUnterminatedFrontmatterIsBody(t *testing.T) {
-	content := "---\nname: 没有收尾\n\n正文"
+	content := "---\ntitle: 没有收尾\n\n正文"
 	parsed := ParseDoc("broken.md", content)
 	if parsed.HasFrontmatter {
 		t.Fatal("未闭合的 frontmatter 不应被当作 frontmatter")
 	}
 	if !strings.Contains(parsed.Body, "没有收尾") {
 		t.Fatalf("body = %q", parsed.Body)
+	}
+}
+
+func TestParseDocFlattensMultilineValue(t *testing.T) {
+	doc := ParseDoc("x.md", "# 标题\n\n正文\n")
+	doc.Title = "多行\n标题"
+	out := RenderDoc(doc)
+	if !strings.Contains(out, "title: 多行 标题\n") {
+		t.Fatalf("多行标题应压成一行:\n%s", out)
+	}
+	if strings.Contains(out, "多行\n标题") {
+		t.Fatalf("frontmatter 里不能出现裸换行:\n%s", out)
 	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -66,4 +67,17 @@ func (p *parsed) has(name string) bool {
 
 func (p *parsed) boolean(name string) bool {
 	return p.bools[name]
+}
+
+// normalizeID 让 add 之后从 ls 复制出来的 id 能直接用于 cat/edit/rm。
+// ls 展示的是去后缀的 id，这里补回 .md；已经带 .md 的原样返回。
+func normalizeID(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	if strings.EqualFold(filepath.Ext(s), ".md") {
+		return s
+	}
+	return s + ".md"
 }

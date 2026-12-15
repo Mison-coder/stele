@@ -1,34 +1,30 @@
 # mem
 
-让多个 AI Agent 共用同一份 Markdown 记忆：**一个 CLI、一个 skill、一段规则**。不注册 hook，不接管客户端原生记忆，不往你的仓库里写任何文件。
+让多个 AI Agent 共用同一份 Markdown 记忆：**一个 CLI、一个 skill、一段规则**。不注册 hook，不接管客户端原生记忆，不往你的仓库里写文件。
 
 [![Go](https://img.shields.io/badge/Go-1.25%2B-2370E8?style=flat-square&labelColor=0A0A0A)](https://go.dev)
 [![Deps](https://img.shields.io/badge/Deps-Stdlib%20Only-2BA676?style=flat-square&labelColor=0A0A0A)](#设计取舍)
-[![Cold Start](https://img.shields.io/badge/Cold%20Start-15ms-A98BF7?style=flat-square&labelColor=0A0A0A)](#验收)
-[![Binary](https://img.shields.io/badge/Binary-4.8MB-F3ACF0?style=flat-square&labelColor=0A0A0A)](#验收)
+[![Cold Start](https://img.shields.io/badge/Cold%20Start-~9ms-A98BF7?style=flat-square&labelColor=0A0A0A)](#验收)
+[![Index](https://img.shields.io/badge/Index-None-F3ACF0?style=flat-square&labelColor=0A0A0A)](#没有一个索引文件)
 [![Harness](https://img.shields.io/badge/Harness-5%20agents-FF5A5A?style=flat-square&labelColor=0A0A0A)](#五个-harness)
 [![License](https://img.shields.io/badge/License-MIT-0A0A0A?style=flat-square)](LICENSE)
 
 ```
-$ mem ls --manifest
-# Project Memory Index (~/.mem/projects/demo-88e588b0)
-- [发版审批人](project_发版审批人.md) — 涉及生产发布或上线交接时触发
-project_发版审批人.md  project  today  cc73cc855ad9  发版审批人
+$ mem ls
+# project  ~/.mem/projects/demo-88e588b094
+发版审批人  today  发版审批人 — 涉及生产发布或上线交接时触发
+
+# global  ~/.mem/global
+（暂无记忆）
 ```
 
-## 为什么是这三样
+## 没有一个索引文件
 
-跨 Agent 记忆的常见做法是装 hook 或注册 MCP。两者都把成本转嫁给了你的机器：hook 在每次会话、每次提示词都跑一个进程；MCP 要在每个客户端各注册一次、重启才生效；为了让客户端找到记忆，有些实现还会往每个仓库写配置。
+记忆就是 `~/.mem/` 下的 `.md`。**没有 `MEMORY.md`，没有清单，没有「重建索引」**。`mem ls` 每次现场扫目录渲染，你往目录里丢一个 `.md`，下一次 `ls` 它就在。
 
-`mem` 只做两件事：**把记忆放在磁盘上**，**把读写做成一条命令**。Agent 本来就会用 shell，不需要再给它一个常驻服务。
+这条决定省掉的是真实故障，不是理论上的优雅：索引会与文件漂移、文件名带括号要转义、upsert 要去重、写文件成功而写索引失败会留下半截状态、手工添加的文件不重建就不出现。没有索引，这五类问题一个都不存在。
 
-| | hook 方案 | MCP 方案 | `mem` |
-|---|---|---|---|
-| 每次会话都有进程开销 | 是 | 常驻 | 否，按需执行 |
-| 需要重启客户端 | 是 | 是 | 否 |
-| 改客户端配置 | settings/hooks.json | mcpServers | 一段规则 + 一个 skill |
-| 往仓库里写文件 | 常见 | 少见 | 从不 |
-| 回退 | 逐文件改回 | 逐客户端摘除 | 删一段 + 删软链 |
+`ls` 要读一遍所有文件。实测（每条约 2KB，含进程启动）：10 条 20ms、50 条 30ms、200 条 70ms；单条扫描成本约 0.25ms。`cat`/`find` 本来就要读文件，不额外付费。
 
 ## 快速开始
 
@@ -42,41 +38,58 @@ mem ls
 
 `install.sh` 只做三件事：
 
-1. 把二进制放到 `~/.local/bin/mem`（可用 `MEM_BIN_DIR` 覆盖）
-2. 把 `SKILL.md` 放到 `~/.agents/skills/mem/`，并软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
-3. 往 `~/.agents/AGENTS.md` 插入一段 1013 字节的规则（带 `<!-- mem:start -->` 标记，可重复执行）
+1. 二进制放到 `~/.local/bin/mem`（`MEM_BIN_DIR` 可覆盖）
+2. `SKILL.md` 放到 `~/.agents/skills/mem/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
+3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- mem:start -->` 标记，可重复执行）
 
-它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 会逐字节还原规则段。
+它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 逐字节还原规则段。
 
 ## 用法
 
-六个动词，全部支持 `--json`。
-
 | 命令 | 作用 |
 |---|---|
-| `mem` / `mem ls` | 看索引（`--manifest` 带 etag、type、age） |
-| `mem cat <file>` | 读正文（一次最多 5 个） |
-| `mem write` | 新建或更新（更新必须带 `--file` + `--etag`） |
-| `mem rm` | 删除（必须带 `--etag`） |
-| `mem find <词>` | 检索（中英混排、中文二元切分） |
-| `mem doctor` | 体检（`--fix` 从散落文件重建索引） |
+| `mem` / `mem ls` | 列出记忆（最近改过的在前），裸 `mem` 附带动作提示 |
+| `mem cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条） |
+| `mem add --title T [--when W]` | 新建；正文接位置参数或 `--stdin` |
+| `mem edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么 |
+| `mem rm <id> --etag E` | 删除 |
+| `mem find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
+| `mem doctor` | 只读体检：缺标题、缺 when、超 64KB、文件名不规范、命中密钥 |
+
+`ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
 
 真实输出：
 
 ```
-$ mem write --type project --name "发版审批人" --desc "涉及生产发布或上线交接时触发" "本项目发版前必须由小周审批。"
-已写入 project/project_发版审批人.md（etag cc73cc855ad9，索引 1 行）
+$ mem add --title "发版审批人" --when "涉及生产发布或上线交接时触发" "本项目发版前必须由小周审批。"
+已写入 project/发版审批人.md（etag 77db843f2479）
 
-$ mem cat project_发版审批人.md
-# 发版审批人 (project/project_发版审批人.md)
-type: project | age: today | etag: cc73cc855ad9
-description: 涉及生产发布或上线交接时触发
+$ mem cat 发版审批人
+# 发版审批人 (project/发版审批人.md)
+etag: 77db843f2479 | age: today
+when: 涉及生产发布或上线交接时触发
 
 本项目发版前必须由小周审批。
 
 $ mem find 审批
-8.00  project/project_发版审批人.md  发版审批人 — 涉及生产发布或上线交接时触发
+8.00  project/发版审批人  发版审批人 — 涉及生产发布或上线交接时触发
 ```
+
+## 文件格式
+
+```markdown
+---
+title: 发版审批人
+when: 涉及生产发布或上线交接时触发
+---
+
+本项目每次发版前必须由小周审批，再执行 scripts/deploy.sh。
+```
+
+只有两个字段，都能省：`title` 退到首个 `# 标题`、再退到文件名；`when` 退到首个非空非标题行。
+`when` 写的是**什么场景该想起它**，不是内容摘要——字段名本身就在要求这件事。
+
+`mem edit` 只改它认识的这两个键，你手写的其他 frontmatter 字段原样保留。
 
 ## 五个 harness
 
@@ -90,17 +103,19 @@ $ mem find 审批
 | omp | `<repo-rules>` 全文注入同一份 | 原生读 `~/.agents/skills` | 规则 + skill |
 | agy (Antigravity) | 自动发现 `AGENTS.md` / `GEMINI.md` | 未验证 | 规则 + skill |
 
-三段文本是同一份真源，所以「五个 harness」在磁盘上是三个软链加一个 import，没有第二份副本。
+三段文本是同一份真源，所以「五个 harness」在磁盘上是三条软链加一个 import，没有第二份副本。
 
 ## 设计取舍
 
-**存储格式兼容 Claude 原生记忆。** `MEMORY.md` 索引 + 三字段 frontmatter（`name`/`description`/`type`），`repo-id` 的算法与 SMem 逐字节一致，因此旧的记忆目录可以直接 `mv` 过来。已用上游二进制在 5 个仓库（含 worktree、无 origin、大写目录名）上逐一比对过 ID。
+**文件是真相，CLI 是渲染器。** 见上。
 
-**写必须带 etag。** 覆盖和删除都要带读取时拿到的 etag，否则拒绝。这不是为了并发正确性（那是文件锁的事），而是为了不让模型凭记忆盲写。
+**`add` 与 `edit` 分开。** 一个动词带模式开关时，模型很容易用错（「更新」写成新建、或反之）。拆开以后每个动词只有一种语义：`add` 撞名直接报错并给出当前 etag，`edit` 必须带 etag。
 
-**密钥拦截没有逃生口。** 17 类高置信度凭证正则命中即拒。刻意不提供 `--allow-secret`：一个能被 prompt 诱导使用的开关，等于没有防线。
+**etag 不是并发设施。** 并发靠目录锁和原子写。etag 的作用是拦住「没读过就覆盖」，并让失败后的重试有确定依据。
 
-**单二进制，纯标准库，无网络。** 冷启动 15ms，所有数据都在 `~/.mem` 下的 Markdown 里，`git` 二进制只用于识别仓库身份（读文件，不执行命令）。
+**密钥拦截没有逃生口。** 17 类高置信度凭证正则命中即拒，刻意不提供 `--allow-secret`：一个能被 prompt 诱导使用的开关等于没有防线。
+
+**单二进制，纯标准库，无网络。** 冷启动 20ms；所有数据都是 `~/.mem` 下的 Markdown。
 
 ## 验收
 
@@ -108,7 +123,7 @@ $ mem find 审批
 GOCACHE=/tmp/mem-gocache ./verify.sh
 ```
 
-八步：构建 → `go vet` → `go test -race` → 冷启动计时 → 读写往返 → etag 冲突拒绝 → 密钥拦截与删除 → 安装脚本插入/幂等/卸载逐字节还原。全部在临时目录里跑，不碰 `~/.mem` 和任何 harness 配置。
+八步：构建 → `go vet` → `go test -race` → 冷启动计时 → add/cat/edit/rm 往返 → etag 冲突拒绝 → 密钥拦截与删除 → 安装脚本插入/幂等/卸载逐字节还原。全部在临时目录里跑。
 
 ## 回退
 

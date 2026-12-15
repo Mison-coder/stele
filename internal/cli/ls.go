@@ -4,61 +4,51 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"mem/internal/store"
 )
 
-type scopeView struct {
-	scope   *store.Scope
-	index   string
-	entries []store.Entry
+// itemJSON 是 ls/cat/find 里一条记忆的 JSON 形态。
+type itemJSON struct {
+	Scope    string `json:"scope"`
+	Dir      string `json:"dir"`
+	ID       string `json:"id"`
+	File     string `json:"file"`
+	Title    string `json:"title"`
+	When     string `json:"when"`
+	Age      string `json:"age"`
+	ETag     string `json:"etag"`
+	Size     int    `json:"size"`
+	Modified string `json:"modified"`
 }
 
-// scopeJSON 是 ls/cat 里单个作用域的 JSON 形态。
-type scopeJSON struct {
-	Dir     string      `json:"dir"`
-	Index   string      `json:"index"`
-	Entries []entryJSON `json:"entries"`
-}
-
-type entryJSON struct {
-	File        string `json:"file"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Type        string `json:"type"`
-	Age         string `json:"age"`
-	ETag        string `json:"etag"`
-}
-
-func newScopeView(sc *store.Scope) (*scopeView, error) {
-	index, err := sc.Index()
-	if err != nil {
-		return nil, err
+func itemFor(sc *store.Scope, e store.Entry) itemJSON {
+	return itemJSON{
+		Scope:    string(sc.Kind),
+		Dir:      sc.Dir,
+		ID:       e.ID(),
+		File:     e.File,
+		Title:    e.Doc.Title,
+		When:     e.Doc.When,
+		Age:      ageOf(e.MTime),
+		ETag:     e.ETag,
+		Size:     e.Size,
+		Modified: e.MTime.UTC().Format(time.RFC3339),
 	}
-	entries, err := sc.List()
-	if err != nil {
-		return nil, err
-	}
-	return &scopeView{scope: sc, index: index, entries: entries}, nil
 }
 
-func (v *scopeView) json() *scopeJSON {
-	out := &scopeJSON{Dir: v.scope.Dir, Index: v.index, Entries: []entryJSON{}}
-	for _, e := range v.entries {
-		out.Entries = append(out.Entries, entryJSON{
-			File:        e.File,
-			Name:        e.Doc.Name,
-			Description: e.Doc.Description,
-			Type:        e.Doc.Type,
-			Age:         ageOf(e.MTime),
-			ETag:        e.ETag,
-		})
+// listLine 渲染一行：ID  AGE  TITLE — WHEN。
+func listLine(e store.Entry) string {
+	line := fmt.Sprintf("%s  %s  %s", e.ID(), ageOf(e.MTime), e.Doc.Title)
+	if e.Doc.When != "" {
+		line += " — " + e.Doc.When
 	}
-	return out
+	return line
 }
 
 func (c *ctx) runLs(argv []string, footer bool) int {
-	p, err := parseFlags(flagSpec{"scope": true, "json": false, "manifest": false}, argv)
+	p, err := parseFlags(flagSpec{"scope": true, "json": false}, argv)
 	if err != nil {
 		return c.usage("%v", err)
 	}
@@ -73,60 +63,42 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 		return c.fail("%v", err)
 	}
 
-	views := make([]*scopeView, 0, len(scopes))
+	type listing struct {
+		scope   *store.Scope
+		entries []store.Entry
+	}
+	lists := make([]listing, 0, len(scopes))
+	items := make([]itemJSON, 0)
 	for _, sc := range scopes {
-		view, err := newScopeView(sc)
+		entries, err := sc.List()
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		views = append(views, view)
+		lists = append(lists, listing{scope: sc, entries: entries})
+		for _, e := range entries {
+			items = append(items, itemFor(sc, e))
+		}
 	}
 
 	if p.boolean("json") {
-		payload := map[string]*scopeJSON{"project": nil, "global": nil}
-		for _, view := range views {
-			payload[string(view.scope.Kind)] = view.json()
-		}
-		return c.writeJSON(payload)
+		return c.writeJSON(items)
 	}
-
-	for i, view := range views {
+	for i, l := range lists {
+		// 始终打印作用域头：否则「（暂无记忆）」看不出是 project 还是 global。
 		if i > 0 {
 			fmt.Fprintln(c.out)
 		}
-		c.printScope(view, p.boolean("manifest"))
+		fmt.Fprintf(c.out, "# %s  %s\n", l.scope.Kind, l.scope.Dir)
+		if len(l.entries) == 0 {
+			fmt.Fprintln(c.out, "（暂无记忆）")
+			continue
+		}
+		for _, e := range l.entries {
+			fmt.Fprintln(c.out, listLine(e))
+		}
 	}
 	if footer {
 		c.printActions()
 	}
 	return 0
-}
-
-func (c *ctx) printScope(view *scopeView, manifest bool) {
-	title := "# Global Memory Index"
-	if view.scope.Kind == store.KindProject {
-		title = "# Project Memory Index"
-	}
-	fmt.Fprintf(c.out, "%s (%s)\n", title, view.scope.Dir)
-	if strings.TrimSpace(view.index) == "" {
-		fmt.Fprintln(c.out, "（暂无记忆）")
-	} else {
-		fmt.Fprint(c.out, strings.TrimRight(view.index, "\n")+"\n")
-	}
-	if !manifest {
-		return
-	}
-	if len(view.entries) > 0 {
-		fmt.Fprintln(c.out, "FILE  TYPE  AGE  ETAG  NAME")
-	}
-	for _, e := range view.entries {
-		fmt.Fprintf(c.out, "%s  %s  %s  %s  %s\n", e.File, dashIfEmpty(e.Doc.Type), ageOf(e.MTime), e.ETag, e.Doc.Name)
-	}
-}
-
-func dashIfEmpty(s string) string {
-	if strings.TrimSpace(s) == "" {
-		return "-"
-	}
-	return s
 }
