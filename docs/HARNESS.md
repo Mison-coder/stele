@@ -1,0 +1,64 @@
+# 五个 harness 的适配结论
+
+调研记录（含证据与置信度）在 `docs/research/`：`claude.md`、`codex.md`、`dsh.md`、`agy.md`、`omp.md`。
+
+## 关键发现
+
+这台机器上已经存在一个事实上的共享中枢，`mem` 只是插进去，不新建接口：
+
+```
+~/.agents/AGENTS.md                 唯一规则主档（108KB）
+  ├─ ~/.claude/CLAUDE.md            109 字节，就是 @~/.agents/AGENTS.md
+  ├─ ~/.codex/AGENTS.md             软链
+  ├─ ~/.dsh/AGENTS.md               软链（只读前 65536 字节）
+  └─ omp                            <repo-rules> 全文注入
+
+~/.agents/skills/<name>/SKILL.md    唯一 skill 源
+  ├─ ~/.claude/skills/<name>        软链（本机 46/64 是软链）
+  ├─ ~/.codex/skills/<name>         软链（本机 19/46 是软链）
+  └─ omp                            skills.enableAgentsUser = true
+```
+
+## 矩阵
+
+| harness | 版本 | 全局规则入口 | skill | shell | `mem` 投递 | 调研置信度 |
+|---|---|---|---|---|---|---|
+| Claude Code | 2.1.335 | `CLAUDE.md` → `@import` 主档 | `~/.claude/skills`（软链） | 有 | 规则 + skill | 高（本机实测） |
+| Codex CLI | 本机已装 | `~/.codex/AGENTS.md` → 软链主档；项目链预算本机 163840 | `~/.codex/skills`（软链） | 有 | 规则 + skill | 高（本机实测） |
+| dsh / dsh-tui | 0.2.2-rc.5 | `~/.dsh/AGENTS.md` → 软链主档，**只读前 65536 字节** | 未发现支持 | 有（danger-full-access） | 只投规则，必须靠前 | 中（未能 `--dump-config`） |
+| agy (Antigravity) | **本机未安装** | 自动发现 `GEMINI.md`/`AGENTS.md`；单文件 24KB、always-on 20k token | `config/skills`（本机不存在，仅内置 13 个） | 有 | 规则 + skill | 低（无二进制可验） |
+| omp | 19.6.0 | 主档全文进 `<repo-rules>` | `~/.agents/skills`（原生读） | 有 | 规则 + skill | 高（`render-system` 自证） |
+
+## 三条硬约束
+
+1. **规则段必须靠前。** dsh 的预算 65536 字节、截尾；主档已 108KB。`mem` 的规则段 973 字节，插在文件第 759 字节处，五个 harness 全部可见。若追加到末尾，dsh 看不到。
+2. **skill 只放一份。** `~/.agents/skills/mem/SKILL.md`，其余靠软链。复制四份必然漂移。
+3. **不碰 hook。** Claude 的 hooks、Codex 的 `hooks.json`、dsh 的桥接 `configPath`（指向 `~/.orca/agent-hooks/dsh-hooks.json`）都已归 Orca 管。抢这条通道会与 Orca 冲突，而 `mem` 不需要它。
+
+## 各 harness 的验证命令
+
+```sh
+# omp：唯一能自证注入内容的（把真实系统提示打出来）
+omp render-system | grep -A2 '<repo-rules>'
+omp render-system | sed -n '/<skills>/,/<\/skills>/p' | grep mem
+
+# Claude Code
+grep -c '@~/.agents/AGENTS.md' ~/.claude/CLAUDE.md
+readlink ~/.claude/skills/mem
+
+# Codex
+readlink ~/.codex/AGENTS.md ~/.codex/skills/mem
+grep -n 'project_doc_max_bytes' ~/.codex/config.toml
+
+# dsh：看 workspace instruction 是否被截断（预算 65536）
+python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'mem:start');print('偏移',i,'可见' if 0<=i<65536 else '不可见')"
+
+# agy：本机未安装，装了之后看
+#   ~/.gemini/AGENTS.md 或项目内 AGENTS.md/GEMINI.md（单文件 <24000 字节）
+```
+
+## 已知的不确定项
+
+- dsh 是否支持 MCP、是否支持别的 skill 机制：`dsh --profile dsh-tui --dump-config` 会写 profile 的 `cordis.yml`，在只读环境下报 `EPERM`，因此**没有验证**。设计上不依赖这两点。
+- agy 全部结论来自配置与随包文档，本机没有可执行文件；`agy` 装在别的机器上需要重新验一遍规则文件落点。
+- `autoMemoryDirectory` 在 Claude Code 2.1.335 的确切语义未验证——但 `mem` 不使用它，不影响结论。

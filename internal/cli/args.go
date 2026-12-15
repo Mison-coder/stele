@@ -1,0 +1,69 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+)
+
+// parsed 是 --flag value / --flag=value 与位置参数混合解析的结果。
+type parsed struct {
+	strs  map[string]string
+	bools map[string]bool
+	pos   []string
+}
+
+// flagSpec 描述一个命令认识的参数：true 表示该参数要取值。
+type flagSpec map[string]bool
+
+func parseFlags(spec flagSpec, argv []string) (*parsed, error) {
+	p := &parsed{strs: map[string]string{}, bools: map[string]bool{}}
+	for i := 0; i < len(argv); i++ {
+		arg := argv[i]
+		switch {
+		case arg == "--":
+			p.pos = append(p.pos, argv[i+1:]...)
+			return p, nil
+		case strings.HasPrefix(arg, "--"):
+			name, inline, hasInline := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+			takesValue, ok := spec[name]
+			if !ok {
+				return nil, fmt.Errorf("未知参数 --%s", name)
+			}
+			if !takesValue {
+				if hasInline {
+					return nil, fmt.Errorf("参数 --%s 不接受取值", name)
+				}
+				p.bools[name] = true
+				continue
+			}
+			if hasInline {
+				p.strs[name] = inline
+				continue
+			}
+			if i+1 >= len(argv) {
+				return nil, fmt.Errorf("参数 --%s 缺少取值", name)
+			}
+			i++
+			p.strs[name] = argv[i]
+		default:
+			p.pos = append(p.pos, arg)
+		}
+	}
+	return p, nil
+}
+
+func (p *parsed) str(name, fallback string) string {
+	if v, ok := p.strs[name]; ok {
+		return v
+	}
+	return fallback
+}
+
+func (p *parsed) has(name string) bool {
+	_, ok := p.strs[name]
+	return ok || p.bools[name]
+}
+
+func (p *parsed) boolean(name string) bool {
+	return p.bools[name]
+}
