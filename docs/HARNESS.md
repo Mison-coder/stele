@@ -35,6 +35,15 @@
 2. **skill 只放一份。** `~/.agents/skills/mem/SKILL.md`，其余靠软链。复制四份必然漂移。
 3. **不碰 hook。** Claude 的 hooks、Codex 的 `hooks.json`、dsh 的桥接 `configPath`（指向 `~/.orca/agent-hooks/dsh-hooks.json`）都已归 Orca 管。抢这条通道会与 Orca 冲突，而 `mem` 不需要它。
 
+## 已完成的验收（隔离环境，未改真实配置）
+
+用 `HOME=/tmp/fakehome` 造了一个只含 `.agents/AGENTS.md` + `.agents/skills/mem/SKILL.md` 的假家目录，跑了 `omp render-system`：
+
+- `<repo-rules>` 段里出现 `<!-- mem:start -->` 整段规则（1 处，位于主档第 759 字节处，远小于 dsh 的 65536 预算）
+- `<skills>` 清单里出现 `- mem: 跨 Agent 的持久记忆…`，说明 omp 直接读 `~/.agents/skills`
+
+其余四个是**文件级验证**，没有跑真实会话：Claude 走 `CLAUDE.md` 的 `@import`、Codex 与 dsh 走 `~/.codex/AGENTS.md` / `~/.dsh/AGENTS.md` 软链，三者都指向同一份文件，路径解析已逐个确认（`readlink` 全部指向 `~/.agents/AGENTS.md`）。agy 本机未安装，无法验证。
+
 ## 各 harness 的验证命令
 
 ```sh
