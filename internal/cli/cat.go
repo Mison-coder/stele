@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mem/internal/store"
+	"stele/internal/store"
 )
 
 const maxCatFiles = 5

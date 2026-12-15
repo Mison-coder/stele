@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mem/internal/guard"
-	"mem/internal/store"
+	"stele/internal/guard"
+	"stele/internal/store"
 )
 
 // maxMemoryBytes 是单条记忆的体积上限（体检阈值，不阻止写入）。

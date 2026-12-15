@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"mem/internal/guard"
+	"stele/internal/guard"
 )
 
 // Kind 是作用域类型。

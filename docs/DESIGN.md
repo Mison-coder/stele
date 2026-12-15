@@ -1,4 +1,4 @@
-# mem 设计
+# stele 设计
 
 一个只做一件事的工具：让多个 Agent 共用同一份 **纯 Markdown 记忆**。
 
@@ -7,7 +7,7 @@
 文件就是真相，CLI 只是渲染器。
 
 ```
-mem ls | mem cat F | mem add | mem edit F | mem rm F | mem find Q | mem doctor
+stele ls | stele cat F | stele add | stele edit F | stele rm F | stele find Q | stele doctor
 ```
 
 ## 1. 目标与非目标
@@ -29,7 +29,7 @@ mem ls | mem cat F | mem add | mem edit F | mem rm F | mem find Q | mem doctor
 ## 2. 存储：没有索引
 
 ```
-${MEM_HOME:-~/.mem}/
+${STELE_HOME:-~/.stele}/
 ├── global/                 # 跨项目偏好
 │   └── <slug>.md
 └── projects/
@@ -37,7 +37,7 @@ ${MEM_HOME:-~/.mem}/
         └── <slug>.md
 ```
 
-**没有 `MEMORY.md`，没有索引文件，没有清单需要维护。** 目录里任何 `*.md` 就是一条记忆；`mem ls` 每次现场渲染。
+**没有 `MEMORY.md`，没有索引文件，没有清单需要维护。** 目录里任何 `*.md` 就是一条记忆；`stele ls` 每次现场渲染。
 
 这是 v0.2 相对 v0.1 最重要的决定，理由是可数的：
 
@@ -67,7 +67,7 @@ desc: 涉及生产发布或上线交接时触发
 
 - 只有两个字段：`title`（标题）、`desc`（**什么场景该想起它**，不是内容摘要）。
 - 两个字段都可省略：`title` 退化到首个 `# 标题`，再退化到文件名；`desc` 退化到首个非空非标题行。
-- **其他 frontmatter 键原样保留**：`mem edit` 只改它认识的键，人写的自定义字段不会被抹掉。
+- **其他 frontmatter 键原样保留**：`stele edit` 只改它认识的键，人写的自定义字段不会被抹掉。
 - 文件名 = `<slug(title)>.md`，保留中英文与数字，其余转 `_`，≤ 48 字。
 - **同名记忆视为重复**：`add` 报错并提示改用 `edit`（附带当前 etag），不静默产生两份。
   只有当「不同标题、同一个 slug」撞车（如 `a b` 与 `a/b`）时，才追加 `-2`、`-3`。
@@ -75,21 +75,21 @@ desc: 涉及生产发布或上线交接时触发
 ## 4. CLI
 
 ```
-mem                                     # = mem ls --scope all，并附动作提示
-mem ls   [--scope all|project|global] [--json]
-mem cat  [--scope all] <id>...          # 一次最多 5 个
-mem add  --title T [--desc D] [--scope project] [--stdin] [正文...]
-mem edit <id> [--scope project] --etag E [--title T] [--desc D] [--stdin] [正文...]
-mem rm   <id> [--scope project] --etag E
-mem find <关键词...> [--scope all] [--limit 8]
-mem doctor [--scope all]
-mem version
+stele                                     # = stele ls --scope all，并附动作提示
+stele ls   [--scope all|project|global] [--json]
+stele cat  [--scope all] <id>...          # 一次最多 5 个
+stele add  --title T [--desc D] [--scope project] [--stdin] [正文...]
+stele edit <id> [--scope project] --etag E [--title T] [--desc D] [--stdin] [正文...]
+stele rm   <id> [--scope project] --etag E
+stele find <关键词...> [--scope all] [--limit 8]
+stele doctor [--scope all]
+stele version
 ```
 
 设计要点：
 
 - **`add` 与 `edit` 分开**。v0.1 用一个 `write` 带模式开关，导致「按文档更新会失败」这类问题；拆开以后每个动词只有一种语义。
-- **`add` 撞名直接报错**，提示改用 `mem edit`（附当前 etag），绝不静默覆盖。
+- **`add` 撞名直接报错**，提示改用 `stele edit`（附当前 etag），绝不静默覆盖。
 - **`edit` 的元数据自动继承**：只给 `--etag` 和新正文也能改，`title`/`desc` 保持原样；只给 `--desc` 则只改描述、正文不动。
 - **`rm` 必须带 etag**。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。

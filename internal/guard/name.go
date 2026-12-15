@@ -83,7 +83,7 @@ func ValidateFileName(name string) error {
 
 // EnsureNoSymlink 从 root 逐级 Lstat 到 target，任何一级是软链都拒绝。
 func EnsureNoSymlink(root, target string) error {
-	// 记忆目录本身允许是软链（例如用户把 ~/.mem/global 链到私有仓库）；
+	// 记忆目录本身允许是软链（例如用户把 ~/.stele/global 链到私有仓库）；
 	// 解析后再比较，避免把合法的目录软链误判成越界写入。
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		rest, rerr := filepath.Rel(root, target)

@@ -7,13 +7,13 @@ import (
 	"syscall"
 )
 
-const lockFileName = ".mem.lock"
+const lockFileName = ".stele.lock"
 
 type fileLock struct {
 	f *os.File
 }
 
-// AcquireLock 对 <dir>/.mem.lock 加排他 flock。
+// AcquireLock 对 <dir>/.stele.lock 加排他 flock。
 func acquireLock(dir string) (*fileLock, error) {
 	path := dir + string(os.PathSeparator) + lockFileName
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)

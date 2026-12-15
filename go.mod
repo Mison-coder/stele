@@ -1,3 +1,3 @@
-module mem
+module stele
 
 go 1.25

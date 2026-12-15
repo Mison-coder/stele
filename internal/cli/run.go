@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"mem/internal/store"
+	"stele/internal/store"
 )
 
 // Version 是 CLI 版本号。
@@ -57,7 +57,7 @@ func (c *ctx) dispatch(argv []string) int {
 		c.printHelp()
 		return 0
 	case "version", "-v", "--version":
-		fmt.Fprintf(c.out, "mem v%s\n", Version)
+		fmt.Fprintf(c.out, "stele v%s\n", Version)
 		return 0
 	}
 	if strings.HasPrefix(argv[0], "-") {
@@ -80,7 +80,7 @@ func (c *ctx) dispatch(argv []string) int {
 	case "doctor":
 		return c.runDoctor(rest)
 	case "write":
-		return c.usage("write 已拆成两个动词：新建用 mem add，更新用 mem edit")
+		return c.usage("write 已拆成两个动词：新建用 stele add，更新用 stele edit")
 	default:
 		return c.usage("未知命令 %q", cmd)
 	}
@@ -93,7 +93,7 @@ func (c *ctx) fail(format string, a ...any) int {
 
 func (c *ctx) usage(format string, a ...any) int {
 	fmt.Fprintf(c.errw, "错误: "+format+"\n", a...)
-	fmt.Fprintln(c.errw, "用 mem help 查看用法")
+	fmt.Fprintln(c.errw, "用 stele help 查看用法")
 	return 2
 }
 

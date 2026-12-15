@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"mem/internal/store"
+	"stele/internal/store"
 )
 
 // itemJSON 是 ls/cat/find 里一条记忆的 JSON 形态。

@@ -1,11 +1,11 @@
-<!-- mem:start -->
-## mem：跨 Agent 记忆
+<!-- stele:start -->
+## stele：跨 Agent 记忆
 
-记忆是 `~/.mem/` 下的纯 Markdown（`project` 当前仓库 / `global` 跨项目），用 `mem` CLI 读写。
+记忆是 `~/.stele/` 下的纯 Markdown（`project` 当前仓库 / `global` 跨项目），用 `stele` CLI 读写。
 
-- 开工第一步跑 `mem ls` 看有哪些记忆；相关的用 `mem cat <id>` 读正文。上下文被压缩后重跑一次。列表为空就直接干活。
+- 开工第一步跑 `stele ls` 看有哪些记忆；相关的用 `stele cat <id>` 读正文。上下文被压缩后重跑一次。列表为空就直接干活。
 - 记忆中写的是过去的结论，涉及代码、路径、命令前先核对当前源码。
-- 用户给出长期约定、偏好或纠错时，当场写入并确认成功再回复：`mem add --title "标题" --when "什么场景该想起它" "正文"`，跨项目偏好加 `--scope global`。多行正文用 `--stdin`。一次性临时要求不写。
-- 更正或遗忘：`mem cat <id>` 拿 etag，再 `mem edit <id> --etag <e> "现行结论"` 或 `mem rm <id> --etag <e>`。
+- 用户给出长期约定、偏好或纠错时，当场写入并确认成功再回复：`stele add --title "标题" --when "什么场景该想起它" "正文"`，跨项目偏好加 `--scope global`。多行正文用 `--stdin`。一次性临时要求不写。
+- 更正或遗忘：`stele cat <id>` 拿 etag，再 `stele edit <id> --etag <e> "现行结论"` 或 `stele rm <id> --etag <e>`。
 - 不记代码或 `git log` 能查到的内容、一次性要求、任何密钥凭证。
-<!-- mem:end -->
+<!-- stele:end -->

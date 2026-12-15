@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"mem/internal/guard"
-	"mem/internal/store"
+	"stele/internal/guard"
+	"stele/internal/store"
 )
 
 // mutationJSON 是 add/edit/rm 的 JSON 形态。
@@ -208,17 +208,17 @@ func (c *ctx) mutationFailure(sc *store.Scope, id string, err error) int {
 	case errors.As(err, &secret):
 		return c.fail("检测到密钥（规则 %s，第 %d 行），拒绝写入", secret.Rule, secret.Line)
 	case errors.As(err, &titleExists):
-		return c.fail("已存在同名记忆 %s/%s（etag %s）；把它当同一条记忆更新就用 mem edit %s --etag %s，否则换个标题",
+		return c.fail("已存在同名记忆 %s/%s（etag %s）；把它当同一条记忆更新就用 stele edit %s --etag %s，否则换个标题",
 			sc.Kind, titleExists.File, titleExists.ETag, idOf(titleExists.File), titleExists.ETag)
 	case errors.Is(err, store.ErrFileNotExists):
-		return c.fail("记忆 %s 在作用域 %s 里不存在；用 mem ls 查看现有 ID", id, sc.Kind)
+		return c.fail("记忆 %s 在作用域 %s 里不存在；用 stele ls 查看现有 ID", id, sc.Kind)
 	case errors.As(err, &etagReq):
 		if etagReq.Current == "" {
 			return c.usage("%s 必须带 --etag", id)
 		}
 		return c.usage("%s 需要 --etag：当前 etag 是 %s，重跑并带 --etag %s", id, etagReq.Current, etagReq.Current)
 	case errors.As(err, &mismatch):
-		return c.fail("etag 不匹配（当前 %s）：先 mem cat %s 拿到最新 etag 再重试", mismatch.Current, id)
+		return c.fail("etag 不匹配（当前 %s）：先 stele cat %s 拿到最新 etag 再重试", mismatch.Current, id)
 	case errors.Is(err, store.ErrTitleRequired):
 		return c.usage("标题不能为空")
 	default:

@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// HomeEnv 覆盖记忆根目录，默认 ~/.mem。
-	HomeEnv = "MEM_HOME"
+	// HomeEnv 覆盖记忆根目录，默认 ~/.stele。
+	HomeEnv = "STELE_HOME"
 
 	globalDirName  = "global"
 	projectDirName = "projects"
@@ -27,7 +27,7 @@ func Root() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("无法确定用户主目录: %w", err)
 	}
-	return filepath.Join(home, ".mem"), nil
+	return filepath.Join(home, ".stele"), nil
 }
 
 // Store 是记忆根目录加上调用方工作目录。

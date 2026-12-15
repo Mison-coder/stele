@@ -17,7 +17,7 @@
 ## Hooks（已验证，且槽位已被占用）
 - `~/.dsh/cordis.patch.yml` 第 1-7 行：Orca 托管，挂 `@deepseek-ai/dsh-hooks-claude-code`，`configPath: ~/.orca/agent-hooks/dsh-hooks.json`。
 - 该桥接包默认 `defaultTimeoutMs = 600000`，只在 hook 自己没写 timeout 时生效。
-- **结论**：dsh 的 hook 通道已经归 Orca 管（文件头写「managed by Orca; do not edit」）。`mem` 去抢这条通道会和 Orca 打架，直接放弃。
+- **结论**：dsh 的 hook 通道已经归 Orca 管（文件头写「managed by Orca; do not edit」）。`stele` 去抢这条通道会和 Orca 打架，直接放弃。
 
 ## Skills
 - profile 依赖与 bundle 里没有任何 skill 相关包（`@deepseek-ai/` 下只有 cosmokit、dsh-hook-protocol、dsh-hooks-claude-code、schemastery）。
@@ -30,7 +30,7 @@
 ## Shell
 - `sandbox-policy.mode = danger-full-access`、`approval.policy = never`（dsh-tui 档案），agent 可自由执行 shell。记忆臂评测里 dsh 就是靠 shell 调 `smem` 通过的。
 
-## 对 mem 的结论
+## 对 stele 的结论
 - 投递通道：只靠 `~/.agents/AGENTS.md` 里**靠前**的规则段（< 65KB 位置）。
 - 不用：skill（不支持）、hook（槽位被 Orca 占了）、MCP（未确认且不必要）。
 - 验证手段：开一个新会话看 workspace instruction 提示里有没有截断，或 grep 主档前 64KB。

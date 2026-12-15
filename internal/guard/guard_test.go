@@ -142,7 +142,7 @@ func TestScanSecretsAllowsProse(t *testing.T) {
 	for _, text := range []string{
 		"这里记录的是发版流程，不涉及任何凭证。",
 		"参见 docs/secrets.md 里关于 sk- 前缀的说明（不含真实 key）。",
-		"命令是 mem write --type project --name 标题。",
+		"命令是 stele write --type project --name 标题。",
 	} {
 		if finding, hit := ScanSecrets(text); hit {
 			t.Errorf("误拦: %q（规则 %s）", text, finding.Rule)

@@ -4,7 +4,7 @@
 
 ## 关键发现
 
-这台机器上已经存在一个事实上的共享中枢，`mem` 只是插进去，不新建接口：
+这台机器上已经存在一个事实上的共享中枢，`stele` 只是插进去，不新建接口：
 
 ```
 ~/.agents/AGENTS.md                 唯一规则主档（108KB）
@@ -21,7 +21,7 @@
 
 ## 矩阵
 
-| harness | 版本 | 全局规则入口 | skill | shell | `mem` 投递 | 调研置信度 |
+| harness | 版本 | 全局规则入口 | skill | shell | `stele` 投递 | 调研置信度 |
 |---|---|---|---|---|---|---|
 | Claude Code | 2.1.335 | `CLAUDE.md` → `@import` 主档 | `~/.claude/skills`（软链） | 有 | 规则 + skill | 高（本机实测） |
 | Codex CLI | 本机已装 | `~/.codex/AGENTS.md` → 软链主档；项目链预算本机 163840 | `~/.codex/skills`（软链） | 有 | 规则 + skill | 高（本机实测） |
@@ -31,16 +31,16 @@
 
 ## 三条硬约束
 
-1. **规则段必须靠前。** dsh 的预算 65536 字节、截尾；主档已 108KB。`mem` 的规则段 973 字节，插在文件第 759 字节处，五个 harness 全部可见。若追加到末尾，dsh 看不到。
-2. **skill 只放一份。** `~/.agents/skills/mem/SKILL.md`，其余靠软链。复制四份必然漂移。
-3. **不碰 hook。** Claude 的 hooks、Codex 的 `hooks.json`、dsh 的桥接 `configPath`（指向 `~/.orca/agent-hooks/dsh-hooks.json`）都已归 Orca 管。抢这条通道会与 Orca 冲突，而 `mem` 不需要它。
+1. **规则段必须靠前。** dsh 的预算 65536 字节、截尾；主档已 108KB。`stele` 的规则段 973 字节，插在文件第 759 字节处，五个 harness 全部可见。若追加到末尾，dsh 看不到。
+2. **skill 只放一份。** `~/.agents/skills/stele/SKILL.md`，其余靠软链。复制四份必然漂移。
+3. **不碰 hook。** Claude 的 hooks、Codex 的 `hooks.json`、dsh 的桥接 `configPath`（指向 `~/.orca/agent-hooks/dsh-hooks.json`）都已归 Orca 管。抢这条通道会与 Orca 冲突，而 `stele` 不需要它。
 
 ## 已完成的验收（隔离环境，未改真实配置）
 
-用 `HOME=/tmp/fakehome` 造了一个只含 `.agents/AGENTS.md` + `.agents/skills/mem/SKILL.md` 的假家目录，跑了 `omp render-system`：
+用 `HOME=/tmp/fakehome` 造了一个只含 `.agents/AGENTS.md` + `.agents/skills/stele/SKILL.md` 的假家目录，跑了 `omp render-system`：
 
-- `<repo-rules>` 段里出现 `<!-- mem:start -->` 整段规则（1 处，位于主档第 759 字节处，规则段本体 903 字节，远小于 dsh 的 65536 预算）
-- `<skills>` 清单里出现 `- mem: 跨 Agent 的持久记忆…`，说明 omp 直接读 `~/.agents/skills`
+- `<repo-rules>` 段里出现 `<!-- stele:start -->` 整段规则（1 处，位于主档第 759 字节处，规则段本体 903 字节，远小于 dsh 的 65536 预算）
+- `<skills>` 清单里出现 `- stele: 跨 Agent 的持久记忆…`，说明 omp 直接读 `~/.agents/skills`
 
 其余四个是**文件级验证**，没有跑真实会话：Claude 走 `CLAUDE.md` 的 `@import`、Codex 与 dsh 走 `~/.codex/AGENTS.md` / `~/.dsh/AGENTS.md` 软链，三者都指向同一份文件，路径解析已逐个确认（`readlink` 全部指向 `~/.agents/AGENTS.md`）。agy 本机未安装，无法验证。
 
@@ -49,18 +49,18 @@
 ```sh
 # omp：唯一能自证注入内容的（把真实系统提示打出来）
 omp render-system | grep -A2 '<repo-rules>'
-omp render-system | sed -n '/<skills>/,/<\/skills>/p' | grep mem
+omp render-system | sed -n '/<skills>/,/<\/skills>/p' | grep stele
 
 # Claude Code
 grep -c '@~/.agents/AGENTS.md' ~/.claude/CLAUDE.md
-readlink ~/.claude/skills/mem
+readlink ~/.claude/skills/stele
 
 # Codex
-readlink ~/.codex/AGENTS.md ~/.codex/skills/mem
+readlink ~/.codex/AGENTS.md ~/.codex/skills/stele
 grep -n 'project_doc_max_bytes' ~/.codex/config.toml
 
 # dsh：看 workspace instruction 是否被截断（预算 65536）
-python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'mem:start');print('偏移',i,'可见' if 0<=i<65536 else '不可见')"
+python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'stele:start');print('偏移',i,'可见' if 0<=i<65536 else '不可见')"
 
 # agy：本机未安装，装了之后看
 #   ~/.gemini/AGENTS.md 或项目内 AGENTS.md/GEMINI.md（单文件 <24000 字节）
@@ -70,4 +70,4 @@ python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'
 
 - dsh 是否支持 MCP、是否支持别的 skill 机制：`dsh --profile dsh-tui --dump-config` 会写 profile 的 `cordis.yml`，在只读环境下报 `EPERM`，因此**没有验证**。设计上不依赖这两点。
 - agy 全部结论来自配置与随包文档，本机没有可执行文件；`agy` 装在别的机器上需要重新验一遍规则文件落点。
-- `autoMemoryDirectory` 在 Claude Code 2.1.335 的确切语义未验证——但 `mem` 不使用它，不影响结论。
+- `autoMemoryDirectory` 在 Claude Code 2.1.335 的确切语义未验证——但 `stele` 不使用它，不影响结论。

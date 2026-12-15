@@ -1,5 +1,5 @@
 #!/bin/sh
-# mem 一键验收。全部在临时目录里跑，不碰 ~/.mem 与任何 harness 配置。
+# stele 一键验收。全部在临时目录里跑，不碰 ~/.stele 与任何 harness 配置。
 #   ./verify.sh          # 正常跑
 #   ./verify.sh --quick  # 跳过 -race（省时间）
 set -eu
@@ -12,13 +12,13 @@ QUICK=0
 # 这时直接构建会报 "operation not permitted"。探测不可写就换临时目录。
 cache=${GOCACHE:-$(go env GOCACHE 2>/dev/null || true)}
 if [ -z "$cache" ] || ! ( mkdir -p "$cache" 2>/dev/null && [ -w "$cache" ] ); then
-  cache=${TMPDIR:-/tmp}/mem-gocache
+  cache=${TMPDIR:-/tmp}/stele-gocache
   mkdir -p "$cache" 2>/dev/null || true
 fi
 GOCACHE=$cache
 export GOCACHE GOTMPDIR=${TMPDIR:-/tmp}
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/mem-verify.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-verify.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 step=0
@@ -26,9 +26,9 @@ say() { step=$((step + 1)); printf '\n== %d/8 %s ==\n' "$step" "$1"; }
 die() { printf '  失败：%s\n' "$1" >&2; exit 1; }
 
 say "构建"
-( cd "$HERE" && go build -o "$WORK/mem" ./cmd/mem ) || die "go build 失败"
-"$WORK/mem" version > /dev/null || die "二进制无法执行"
-printf '  %s\n' "$("$WORK/mem" version)"
+( cd "$HERE" && go build -o "$WORK/stele" ./cmd/stele ) || die "go build 失败"
+"$WORK/stele" version > /dev/null || die "二进制无法执行"
+printf '  %s\n' "$("$WORK/stele" version)"
 
 say "静态检查"
 ( cd "$HERE" && go vet ./... ) || die "go vet 报错"
@@ -43,20 +43,20 @@ fi
 say "冷启动"
 start=$(python3 -c 'import time;print(int(time.time()*1000))')
 i=0
-while [ $i -lt 20 ]; do "$WORK/mem" version > /dev/null; i=$((i + 1)); done
+while [ $i -lt 20 ]; do "$WORK/stele" version > /dev/null; i=$((i + 1)); done
 end=$(python3 -c 'import time;print(int(time.time()*1000))')
 per=$(( (end - start) / 20 ))
 printf '  20 次平均 %s ms\n' "$per"
 [ "$per" -le 50 ] || die "冷启动太慢（${per}ms > 50ms）"
 
-# 用临时 MEM_HOME + 临时 git 仓库，完全隔离。
-export MEM_HOME="$WORK/home"
+# 用临时 STELE_HOME + 临时 git 仓库，完全隔离。
+export STELE_HOME="$WORK/home"
 REPO="$WORK/repo"
 mkdir -p "$REPO"
 ( cd "$REPO" && git init -q . && git remote add origin git@github.com:example/demo-repo.git )
 
 say "读写往返"
-MEM="$WORK/mem"
+MEM="$WORK/stele"
 cd "$REPO"
 "$MEM" add --title "发版审批人" --when "涉及生产发布时触发" "本项目发版前必须由小周审批。" > /dev/null || die "add 失败"
 "$MEM" ls | grep -q "发版审批人" || die "列表里没有新条目"
@@ -95,7 +95,7 @@ printf '# 主档\n\n## 第一节\n内容\n' > "$WORK/AGENTS.md"
 cp "$WORK/AGENTS.md" "$WORK/AGENTS.orig.md"
 awk '/^  python3 - /{f=1;next} /^PY$/{f=0} f' "$HERE/install.sh" > "$WORK/patch.py"
 python3 "$WORK/patch.py" "$WORK/AGENTS.md" "$WORK/block.md" 0 0 > /dev/null
-grep -q 'mem:start' "$WORK/AGENTS.md" || die "规则段没插进去"
+grep -q 'stele:start' "$WORK/AGENTS.md" || die "规则段没插进去"
 python3 "$WORK/patch.py" "$WORK/AGENTS.md" "$WORK/block.md" 1 0 > /dev/null
 cmp -s "$WORK/AGENTS.md" "$WORK/AGENTS.orig.md" || die "卸载后没有逐字节还原"
 printf '  插入 / 幂等 / 卸载逐字节还原 通过\n'

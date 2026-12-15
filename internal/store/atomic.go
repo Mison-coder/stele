@@ -16,7 +16,7 @@ func ETag(content []byte) string {
 // WriteFileAtomic 写同目录临时文件，fsync 后 rename 覆盖目标。
 func WriteFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".mem-tmp-*")
+	f, err := os.CreateTemp(dir, ".stele-tmp-*")
 	if err != nil {
 		return err
 	}

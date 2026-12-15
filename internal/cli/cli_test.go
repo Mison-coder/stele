@@ -18,12 +18,12 @@ func runCLI(t *testing.T, stdin string, args ...string) (int, string, string) {
 	return code, out.String(), errOut.String()
 }
 
-// setup 准备独立的 MEM_HOME、工作目录（默认非 git 仓库），并把进程切过去。
+// setup 准备独立的 STELE_HOME、工作目录（默认非 git 仓库），并把进程切过去。
 func setup(t *testing.T) (string, string) {
 	t.Helper()
 	home := t.TempDir()
 	work := t.TempDir()
-	t.Setenv("MEM_HOME", home)
+	t.Setenv("STELE_HOME", home)
 	t.Chdir(work)
 	return home, work
 }
@@ -128,7 +128,7 @@ func TestAddCatEditRemoveRoundTrip(t *testing.T) {
 	if code, _, errOut := runCLI(t, "", "edit", "发版审批", "--scope", "global", "--etag", etag, "--title", "审批流程"); code != 0 {
 		t.Fatalf("edit title 失败: %s", errOut)
 	}
-	if _, err := os.Stat(filepath.Join(os.Getenv("MEM_HOME"), "global", "发版审批.md")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(os.Getenv("STELE_HOME"), "global", "发版审批.md")); !os.IsNotExist(err) {
 		t.Fatal("改标题后旧文件应消失")
 	}
 	_, out, _ = runCLI(t, "", "ls", "--scope", "global")
@@ -207,15 +207,15 @@ func TestProjectScopeRequiresRepo(t *testing.T) {
 		t.Fatalf("默认 project 作用域应失败: code=%d stderr=%s", code, errOut)
 	}
 
-	// 无参数 mem 在非仓库里只输出 global，并附可用动作。
+	// 无参数 stele 在非仓库里只输出 global，并附可用动作。
 	code, out, _ := runCLI(t, "")
 	if code != 0 {
-		t.Fatalf("mem 无参数退出码 = %d", code)
+		t.Fatalf("stele 无参数退出码 = %d", code)
 	}
-	if !strings.Contains(out, filepath.Join(os.Getenv("MEM_HOME"), "global")) {
+	if !strings.Contains(out, filepath.Join(os.Getenv("STELE_HOME"), "global")) {
 		t.Fatalf("缺少 global 作用域头部:\n%s", out)
 	}
-	if !strings.Contains(out, "mem add") {
+	if !strings.Contains(out, "stele add") {
 		t.Fatalf("无参数应附可用动作提示:\n%s", out)
 	}
 }
@@ -297,7 +297,7 @@ func TestCatLimitsAndMissingFile(t *testing.T) {
 func TestVersionAndUsageErrors(t *testing.T) {
 	setup(t)
 	code, out, _ := runCLI(t, "", "version")
-	if code != 0 || strings.TrimSpace(out) != "mem v0.2.0" {
+	if code != 0 || strings.TrimSpace(out) != "stele v0.2.0" {
 		t.Fatalf("version 输出 = %q, code=%d", out, code)
 	}
 	if code, _, _ := runCLI(t, "", "nope"); code != 2 {
@@ -327,7 +327,7 @@ func TestHelpFlagsAndHandWrittenFileShowsUp(t *testing.T) {
 	home, _ := setup(t)
 	for _, arg := range []string{"help", "-h", "--help"} {
 		code, out, _ := runCLI(t, "", arg)
-		if code != 0 || !strings.Contains(out, "mem ls") {
+		if code != 0 || !strings.Contains(out, "stele ls") {
 			t.Fatalf("%s 应输出帮助: code=%d", arg, code)
 		}
 	}

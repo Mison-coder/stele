@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"mem/internal/search"
-	"mem/internal/store"
+	"stele/internal/search"
+	"stele/internal/store"
 )
 
 type findResult struct {

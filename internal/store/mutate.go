@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"mem/internal/guard"
+	"stele/internal/guard"
 )
 
 // 写入相关的哨兵错误，CLI 负责翻译成可操作的中文提示。
@@ -253,7 +253,7 @@ func (sc *Scope) Remove(file, etag string) (*Result, error) {
 
 // pickName 在目录锁内挑一个可用文件名：<slug>.md，重名追加 -2、-3。
 // 文件名相同且标题也相同说明是同一条记忆，报 ErrTitleExists 让调用方改用
-// mem edit；exclude 是「允许覆盖自己」的当前文件名（改名场景）。
+// stele edit；exclude 是「允许覆盖自己」的当前文件名（改名场景）。
 func (sc *Scope) pickName(title, exclude string) (string, error) {
 	base := strings.TrimSuffix(guard.FileNameFor(title), ".md")
 	for i := 1; i <= maxNameSlots; i++ {

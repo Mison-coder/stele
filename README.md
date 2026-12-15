@@ -1,6 +1,8 @@
-# mem
+# stele
 
 让多个 AI Agent 共用同一份 Markdown 记忆：**一个 CLI、一个 skill、一段规则**。不注册 hook，不接管客户端原生记忆，不往你的仓库里写文件。
+
+名字取自竖石碑（stele）：古代把要长期生效的公共记录刻在石头上，谁都能看、谁都能拓。这套记忆就是这么干的——纯文本、人机共读、多个工具共用一份。
 
 [![Go](https://img.shields.io/badge/Go-1.25%2B-2370E8?style=flat-square&labelColor=0A0A0A)](https://go.dev)
 [![Deps](https://img.shields.io/badge/Deps-Stdlib%20Only-2BA676?style=flat-square&labelColor=0A0A0A)](#设计取舍)
@@ -10,17 +12,17 @@
 [![License](https://img.shields.io/badge/License-MIT-0A0A0A?style=flat-square)](LICENSE)
 
 ```
-$ mem ls
-# project  ~/.mem/projects/demo-88e588b094
+$ stele ls
+# project  ~/.stele/projects/demo-88e588b094
 发版审批人  today  发版审批人 — 涉及生产发布或上线交接时触发
 
-# global  ~/.mem/global
+# global  ~/.stele/global
 （暂无记忆）
 ```
 
 ## 没有一个索引文件
 
-记忆就是 `~/.mem/` 下的 `.md`。**没有 `MEMORY.md`，没有清单，没有「重建索引」**。`mem ls` 每次现场扫目录渲染，你往目录里丢一个 `.md`，下一次 `ls` 它就在。
+记忆就是 `~/.stele/` 下的 `.md`。**没有 `MEMORY.md`，没有清单，没有「重建索引」**。`stele ls` 每次现场扫目录渲染，你往目录里丢一个 `.md`，下一次 `ls` 它就在。
 
 这条决定省掉的是真实故障，不是理论上的优雅：索引会与文件漂移、文件名带括号要转义、upsert 要去重、写文件成功而写索引失败会留下半截状态、手工添加的文件不重建就不出现。没有索引，这五类问题一个都不存在。
 
@@ -29,18 +31,18 @@ $ mem ls
 ## 快速开始
 
 ```sh
-git clone <this-repo> mem && cd mem
-go build -o mem ./cmd/mem      # Go 1.25+
+git clone <this-repo> stele && cd stele
+go build -o stele ./cmd/stele      # Go 1.25+
 ./install.sh --dry-run          # 先看要改什么
 ./install.sh                    # 装二进制、装 skill、插规则段
-mem ls
+stele ls
 ```
 
 `install.sh` 只做三件事：
 
-1. 二进制放到 `~/.local/bin/mem`（`MEM_BIN_DIR` 可覆盖）
-2. `SKILL.md` 放到 `~/.agents/skills/mem/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
-3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- mem:start -->` 标记，可重复执行）
+1. 二进制放到 `~/.local/bin/stele`（`STELE_BIN_DIR` 可覆盖）
+2. `SKILL.md` 放到 `~/.agents/skills/stele/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
+3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- stele:start -->` 标记，可重复执行）
 
 它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 逐字节还原规则段。
 
@@ -48,30 +50,30 @@ mem ls
 
 | 命令 | 作用 |
 |---|---|
-| `mem` / `mem ls` | 列出记忆（最近改过的在前），裸 `mem` 附带动作提示 |
-| `mem cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条） |
-| `mem add --title T [--when W]` | 新建；正文接位置参数或 `--stdin` |
-| `mem edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么 |
-| `mem rm <id> --etag E` | 删除 |
-| `mem find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
-| `mem doctor` | 只读体检：缺标题、缺 when、超 64KB、文件名不规范、命中密钥 |
+| `stele` / `stele ls` | 列出记忆（最近改过的在前），裸 `stele` 附带动作提示 |
+| `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条） |
+| `stele add --title T [--when W]` | 新建；正文接位置参数或 `--stdin` |
+| `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么 |
+| `stele rm <id> --etag E` | 删除 |
+| `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
+| `stele doctor` | 只读体检：缺标题、缺 when、超 64KB、文件名不规范、命中密钥 |
 
 `ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
 
 真实输出：
 
 ```
-$ mem add --title "发版审批人" --when "涉及生产发布或上线交接时触发" "本项目发版前必须由小周审批。"
+$ stele add --title "发版审批人" --when "涉及生产发布或上线交接时触发" "本项目发版前必须由小周审批。"
 已写入 project/发版审批人.md（etag 77db843f2479）
 
-$ mem cat 发版审批人
+$ stele cat 发版审批人
 # 发版审批人 (project/发版审批人.md)
 etag: 77db843f2479 | age: today
 when: 涉及生产发布或上线交接时触发
 
 本项目发版前必须由小周审批。
 
-$ mem find 审批
+$ stele find 审批
 8.00  project/发版审批人  发版审批人 — 涉及生产发布或上线交接时触发
 ```
 
@@ -89,7 +91,7 @@ when: 涉及生产发布或上线交接时触发
 只有两个字段，都能省：`title` 退到首个 `# 标题`、再退到文件名；`when` 退到首个非空非标题行。
 `when` 写的是**什么场景该想起它**，不是内容摘要——字段名本身就在要求这件事。
 
-`mem edit` 只改它认识的这两个键，你手写的其他 frontmatter 字段原样保留。
+`stele edit` 只改它认识的这两个键，你手写的其他 frontmatter 字段原样保留。
 
 ## 五个 harness
 
@@ -97,7 +99,7 @@ when: 涉及生产发布或上线交接时触发
 
 | harness | 规则入口 | skill | 投递方式 |
 |---|---|---|---|
-| Claude Code | `~/.claude/CLAUDE.md` → `@~/.agents/AGENTS.md` | 软链 `~/.agents/skills/mem` | 规则 + skill |
+| Claude Code | `~/.claude/CLAUDE.md` → `@~/.agents/AGENTS.md` | 软链 `~/.agents/skills/stele` | 规则 + skill |
 | Codex CLI | `~/.codex/AGENTS.md` → 软链同一份 | 软链 | 规则 + skill |
 | dsh / dsh-tui | `~/.dsh/AGENTS.md` → 软链同一份，只读前 65536 字节 | 不支持 | 只投规则，靠前 |
 | omp | `<repo-rules>` 全文注入同一份 | 原生读 `~/.agents/skills` | 规则 + skill |
@@ -115,12 +117,12 @@ when: 涉及生产发布或上线交接时触发
 
 **密钥拦截没有逃生口。** 17 类高置信度凭证正则命中即拒，刻意不提供 `--allow-secret`：一个能被 prompt 诱导使用的开关等于没有防线。
 
-**单二进制，纯标准库，无网络。** 冷启动 20ms；所有数据都是 `~/.mem` 下的 Markdown。
+**单二进制，纯标准库，无网络。** 冷启动 20ms；所有数据都是 `~/.stele` 下的 Markdown。
 
 ## 验收
 
 ```sh
-GOCACHE=/tmp/mem-gocache ./verify.sh
+GOCACHE=/tmp/stele-gocache ./verify.sh
 ```
 
 八步：构建 → `go vet` → `go test -race` → 冷启动计时 → add/cat/edit/rm 往返 → etag 冲突拒绝 → 密钥拦截与删除 → 安装脚本插入/幂等/卸载逐字节还原。全部在临时目录里跑。
@@ -129,8 +131,8 @@ GOCACHE=/tmp/mem-gocache ./verify.sh
 
 ```sh
 ./install.sh --uninstall     # 删规则段（还原到原字节）、删 skill 软链与目录
-rm -rf ~/.mem                # 记忆在这里；要留档就先拷走
-rm ~/.local/bin/mem
+rm -rf ~/.stele                # 记忆在这里；要留档就先拷走
+rm ~/.local/bin/stele
 ```
 
 ## 许可
