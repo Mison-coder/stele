@@ -3,6 +3,7 @@ package store
 import (
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 // WhenLimit 是 when 降级读取时的截断长度（字符数）。
@@ -28,6 +29,7 @@ type Doc struct {
 // （title 或 when 的各种别名），其余键只保留原文。
 type fmLine struct {
 	raw   string
+	key   string // 用户实际写的键名（可能是 name/desc 这类别名），写回时保留
 	canon string
 	value string
 }
@@ -39,7 +41,7 @@ func ParseDoc(fileName, content string) Doc {
 	body := content
 	lines := strings.Split(content, "\n")
 	if len(lines) > 0 && strings.TrimRight(lines[0], "\r") == "---" {
-		if end := closingFrontmatter(lines); end > 0 {
+		if end := closingFrontmatter(lines); end > 0 && looksLikeFrontmatter(lines[1:end]) {
 			d.fm = parseFrontmatterLines(lines[1:end])
 			d.HasFrontmatter = true
 			body = strings.Join(lines[end+1:], "\n")
@@ -110,13 +112,13 @@ func renderFrontmatter(fm []fmLine, title, when string) string {
 				continue
 			}
 			titleAt = len(lines)
-			lines = append(lines, keyValue("title", title))
+			lines = append(lines, keyValue(keyOrDefault(l.key, "title"), title))
 		case "when":
 			if when == "" || whenAt >= 0 {
 				continue
 			}
 			whenAt = len(lines)
-			lines = append(lines, keyValue("when", when))
+			lines = append(lines, keyValue(keyOrDefault(l.key, "when"), when))
 		default:
 			lines = append(lines, l.raw)
 		}
@@ -144,7 +146,37 @@ func renderFrontmatter(fm []fmLine, title, when string) string {
 }
 
 func keyValue(key, value string) string {
-	return key + ": " + singleLine(value)
+	return keyOrDefault(key, "") + ": " + quoteValue(singleLine(value))
+}
+
+func keyOrDefault(key, fallback string) string {
+	if strings.TrimSpace(key) == "" {
+		return fallback
+	}
+	return key
+}
+
+// quoteValue 在值可能被标准 YAML 解析器误读时加双引号：
+// 含 ": "、" #"、引号或首尾空白，或以 YAML 指示符开头。
+func quoteValue(v string) string {
+	if v == "" {
+		return v
+	}
+	need := strings.Contains(v, ": ") || strings.Contains(v, " #") ||
+		strings.ContainsAny(v, "\"") ||
+		strings.HasPrefix(v, " ") || strings.HasSuffix(v, " ")
+	if !need {
+		switch v[0] {
+		case '-', '[', ']', '{', '}', '&', '*', '!', '?', '|', '>', '@', '`', '#', '%', ',':
+			need = true
+		}
+	}
+	if !need {
+		return v
+	}
+	escaped := strings.ReplaceAll(v, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `"` + escaped + `"`
 }
 
 func parseFrontmatterLines(raw []string) []fmLine {
@@ -161,7 +193,7 @@ func parseFrontmatterLines(raw []string) []fmLine {
 			out = append(out, fmLine{raw: line})
 			continue
 		}
-		out = append(out, fmLine{raw: line, canon: canon, value: unquote(strings.TrimSpace(value))})
+		out = append(out, fmLine{raw: line, key: strings.TrimSpace(key), canon: canon, value: unquote(strings.TrimSpace(value))})
 	}
 	return out
 }
@@ -186,8 +218,14 @@ func unquote(v string) string {
 	if len(v) < 2 {
 		return v
 	}
-	if (v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'') {
-		return strings.TrimSpace(v[1 : len(v)-1])
+	switch {
+	case v[0] == '"' && v[len(v)-1] == '"':
+		inner := v[1 : len(v)-1]
+		inner = strings.ReplaceAll(inner, `\"`, `"`)
+		inner = strings.ReplaceAll(inner, `\\`, `\`)
+		return strings.TrimSpace(inner)
+	case v[0] == '\'' && v[len(v)-1] == '\'':
+		return strings.TrimSpace(strings.ReplaceAll(v[1:len(v)-1], `''`, `'`))
 	}
 	return v
 }
@@ -223,16 +261,64 @@ func headingText(body string) string {
 	return ""
 }
 
-// firstMeaningfulLine 取正文里第一个非空、非标题行。
+// firstMeaningfulLine 取正文里第一个适合当触发条件的行。
+// 跳过空行、标题、结构性行（代码围栏/引用/表格/列表/强调/注释）和过短的行：
+// 触发条件写成 "**Why:** …" 或 "```sh" 只会让列表变噪声，宁可留空。
 func firstMeaningfulLine(body string) string {
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		if isStructuralLine(line) || len([]rune(line)) < 8 {
+			continue
+		}
 		return line
 	}
 	return ""
+}
+
+func isStructuralLine(s string) bool {
+	for _, prefix := range []string{"```", "~~~", ">", "|", "- ", "* ", "+ ", "**", "__", "<!--", "1. "} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// looksLikeFrontmatter 判断 --- 之间是否真的是 frontmatter：
+// 至少要有一行形如 `key: value`。手写文档常用 --- 当分隔线，
+// 不能把这种正文整段吃掉（吃掉后所有读取路径都看不到它）。
+func looksLikeFrontmatter(raw []string) bool {
+	for _, line := range raw {
+		line = strings.TrimRight(line, "\r")
+		if line == "" || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue
+		}
+		key, _, ok := strings.Cut(line, ":")
+		if !ok || !isFrontmatterKey(key) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func isFrontmatterKey(key string) bool {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return false
+	}
+	for _, r := range key {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		case unicode.Is(unicode.Han, r):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func singleLine(s string) string {

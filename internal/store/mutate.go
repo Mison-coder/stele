@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"stele/internal/guard"
@@ -31,7 +32,7 @@ func (e *ETagRequiredError) Error() string {
 	if e.Current == "" {
 		return "缺少 etag"
 	}
-	return "缺少 etag（当前 " + e.Current + "）"
+	return "缺少 etag：先 cat 看当前内容，再带 --etag 重试（当前 " + e.Current + "）"
 }
 
 // Is 让 errors.Is(err, ErrETagRequired) 成立。
@@ -203,15 +204,28 @@ func (sc *Scope) Edit(req EditRequest) (*Result, error) {
 	if err := guard.EnsureNoSymlink(sc.Dir, targetPath); err != nil {
 		return nil, err
 	}
+	if !renamed {
+		if err := WriteFileAtomic(targetPath, []byte(content)); err != nil {
+			return nil, fmt.Errorf("写入 %s 失败: %w", target, err)
+		}
+		return &Result{File: target, ETag: ETag([]byte(content))}, nil
+	}
+
+	// 改标题时先把旧文件挪成一个点文件（List 跳过 . 前缀），再写新文件，最后删点文件。
+	// 这样任一时刻读侧最多看到一条记忆；进程死在中间也只剩一个点文件，
+	// 而不是「新旧两条同名内容」这种会诱发歧义的状态。
+	trash := filepath.Join(sc.Dir, ".stele-trash-"+file)
+	if err := os.Rename(path, trash); err != nil {
+		return nil, fmt.Errorf("改名失败：无法移动旧文件 %s: %w", file, err)
+	}
 	if err := WriteFileAtomic(targetPath, []byte(content)); err != nil {
+		_ = os.Rename(trash, path) // 尽力回滚
 		return nil, fmt.Errorf("写入 %s 失败: %w", target, err)
 	}
-	if renamed {
-		if err := os.Remove(path); err != nil {
-			return nil, fmt.Errorf("%s 已写入，但删除旧文件 %s 失败: %w", target, file, err)
-		}
+	if err := os.Remove(trash); err != nil {
+		// 点文件残留不影响读取，doctor 会发现。
 	}
-	return &Result{File: target, ETag: ETag([]byte(content)), Renamed: renamed}, nil
+	return &Result{File: target, ETag: ETag([]byte(content)), Renamed: true}, nil
 }
 
 // Remove 校验 etag 后删除文件。

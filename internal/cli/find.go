@@ -33,6 +33,7 @@ func (c *ctx) runFind(argv []string) int {
 		limit = n
 	}
 	scopes, err := c.scopesFor(p.str("scope", "all"))
+	c.noteNoProject()
 	if err != nil {
 		if errors.Is(err, errBadScope) {
 			return c.usage("%v", err)
@@ -57,11 +58,16 @@ func (c *ctx) runFind(argv []string) int {
 
 	docs := make([]search.Doc, len(candidates))
 	for i, cand := range candidates {
+		rank := 0
+		if cand.scope.Kind == store.KindGlobal {
+			rank = 1
+		}
 		docs[i] = search.Doc{
 			File:  cand.entry.File,
 			Title: cand.entry.Doc.Title,
 			When:  cand.entry.Doc.When,
 			Body:  cand.entry.Doc.Body,
+			Rank:  rank,
 		}
 	}
 	hits := search.Rank(query, docs)

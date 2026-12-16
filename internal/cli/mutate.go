@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"stele/internal/guard"
@@ -31,9 +32,9 @@ func newMutationJSON(sc *store.Scope, res *store.Result, deleted bool) mutationJ
 	}
 }
 
-// idOf 把文件名压成 ID（去掉 .md 后缀）。
+// idOf 把文件名压成 ID（去掉 .md 后缀，大小写不敏感，与 Entry.ID() 同口径）。
 func idOf(file string) string {
-	return strings.TrimSuffix(file, ".md")
+	return strings.TrimSuffix(file, filepath.Ext(file))
 }
 
 // oneLine 把多行/多余空白压成一行，标题与 when 都是单行值。
@@ -44,7 +45,7 @@ func oneLine(s string) string {
 func (c *ctx) runAdd(argv []string) int {
 	p, err := parseFlags(flagSpec{
 		"title": true, "when": true, "desc": true, "scope": true,
-		"stdin": false, "json": false,
+		"stdin": false, "no-when": false, "json": false,
 	}, argv)
 	if err != nil {
 		return c.usage("%v", err)
@@ -61,7 +62,16 @@ func (c *ctx) runAdd(argv []string) int {
 	if title == "" {
 		return c.usage("add 需要 --title")
 	}
-	when, _ := whenFlag(p)
+	when, hasWhen := whenFlag(p)
+	noWhen := p.boolean("no-when")
+	if !hasWhen && !noWhen {
+		// 触发条件是列表里唯一的检索信号，缺了会退化成正文首行（噪声）。
+		// 让它成为一次显式决定，而不是静默留空。
+		return c.usage("add 需要 --when（什么场景该想起它），或显式加 --no-when 表示这条不需要触发条件")
+	}
+	if hasWhen && noWhen {
+		return c.usage("--when 与 --no-when 不能同时用")
+	}
 	sc, code := c.singleScope(p.str("scope", "project"))
 	if code != 0 {
 		return code
@@ -73,13 +83,33 @@ func (c *ctx) runAdd(argv []string) int {
 		Body:  guard.StripPrivate(body),
 	})
 	if err != nil {
-		return c.mutationFailure(sc, "", err)
+		return c.mutationFailure(sc, "", "", err)
 	}
 	if p.boolean("json") {
 		return c.writeJSON(newMutationJSON(sc, res, false))
 	}
 	fmt.Fprintf(c.out, "已写入 %s/%s（etag %s）\n", sc.Kind, res.File, res.ETag)
+	c.noteCrossScopeTwin(sc, res.File)
 	return 0
+}
+
+// noteCrossScopeTwin 在另一作用域已有同名条目时提醒一次。
+// 不阻止写入（project 里放项目特定的覆盖是合法需求），但歧义是在这里制造的，
+// 所以也在这里提前说一声，而不是等下次 cat 撞墙。
+func (c *ctx) noteCrossScopeTwin(just *store.Scope, file string) {
+	others := c.allScopes()
+	for _, sc := range others {
+		if sc.Kind == just.Kind {
+			continue
+		}
+		entry, err := sc.Read(file)
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(c.out, "注意: %s 里已有同名条目（etag %s）；以后 stele cat %s 会报歧义，\n"+
+			"      请写 stele cat %s/%s 或先删掉其中一条。\n",
+			sc.Kind, entry.ETag, idOf(file), just.Kind, idOf(file))
+	}
 }
 
 func (c *ctx) runEdit(argv []string) int {
@@ -93,8 +123,11 @@ func (c *ctx) runEdit(argv []string) int {
 	if len(p.pos) == 0 {
 		return c.usage("edit 需要一个 ID")
 	}
-	id := normalizeID(p.pos[0])
-	req := store.EditRequest{File: fileNameOf(id), ETag: p.str("etag", "")}
+	sc, file, id, code := c.writeTarget(p.pos[0], p.str("scope", "project"), p.has("scope"))
+	if code != 0 {
+		return code
+	}
+	req := store.EditRequest{File: file, ETag: p.str("etag", "")}
 
 	if p.has("title") {
 		title := oneLine(guard.StripPrivate(p.str("title", "")))
@@ -105,7 +138,11 @@ func (c *ctx) runEdit(argv []string) int {
 	}
 	if p.has("when") || p.has("desc") {
 		when, _ := whenFlag(p)
-		req.When, req.SetWhen = oneLine(guard.StripPrivate(when)), true
+		trimmed := strings.TrimSpace(when)
+		if trimmed == "" {
+			return c.usage("--when 不能给空值：清空触发条件会让这条记忆从列表里失去检索信号；这条记忆没用了就 rm 它")
+		}
+		req.When, req.SetWhen = oneLine(guard.StripPrivate(trimmed)), true
 	}
 
 	bodyArgs := p.pos[1:]
@@ -128,13 +165,9 @@ func (c *ctx) runEdit(argv []string) int {
 		return c.usage("edit 至少要改一样：--title、--when 或正文")
 	}
 
-	sc, code := c.singleScope(p.str("scope", "project"))
-	if code != 0 {
-		return code
-	}
 	res, err := sc.Edit(req)
 	if err != nil {
-		return c.mutationFailure(sc, id, err)
+		return c.mutationFailure(sc, id, req.ETag, err)
 	}
 	if p.boolean("json") {
 		return c.writeJSON(newMutationJSON(sc, res, false))
@@ -155,20 +188,135 @@ func (c *ctx) runRm(argv []string) int {
 	if len(p.pos) != 1 {
 		return c.usage("rm 需要一个 ID")
 	}
-	id := normalizeID(p.pos[0])
-	sc, code := c.singleScope(p.str("scope", "project"))
+	sc, file, id, code := c.writeTarget(p.pos[0], p.str("scope", "project"), p.has("scope"))
 	if code != 0 {
 		return code
 	}
-	res, err := sc.Remove(fileNameOf(id), p.str("etag", ""))
+	etag := p.str("etag", "")
+	res, err := sc.Remove(file, etag)
 	if err != nil {
-		return c.mutationFailure(sc, id, err)
+		return c.mutationFailure(sc, id, etag, err)
 	}
 	if p.boolean("json") {
 		return c.writeJSON(newMutationJSON(sc, res, true))
 	}
 	fmt.Fprintf(c.out, "已删除 %s/%s\n", sc.Kind, res.File)
 	return 0
+}
+
+// allScopes 返回当前可用的全部作用域（有仓库时 project 在前）。
+func (c *ctx) allScopes() []*store.Scope {
+	scopes, err := c.scopesFor("all")
+	if err != nil {
+		return []*store.Scope{c.store.GlobalScope()}
+	}
+	return scopes
+}
+
+// writeTarget 解析写操作的目标：
+//  1. id 带 scope/ 前缀 → 用它；与 --scope 同时给出且冲突 → 用法错误
+//  2. 显式 --scope → 用它
+//  3. 都没给 → 自动定位：唯一作用域有它就改它；多个作用域并存必须显式；都没有则报不存在
+//
+// 第 3 条是「读默认 all、写默认 project」这两个默认值能安全共存的关键：
+// 只有当不存在歧义时，默认值才会生效。
+func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, string, string, int) {
+	wantScope, file := parseRef(raw)
+	id := idOf(file)
+
+	if wantScope != "" && scopeSet && scopeFlag != wantScope && scopeFlag != "project" {
+		return nil, "", "", c.usage("--scope %s 与 id 里的 %s/ 冲突", scopeFlag, wantScope)
+	}
+
+	all := c.allScopes()
+	pick := func(kind string) *store.Scope {
+		for _, sc := range all {
+			if string(sc.Kind) == kind {
+				return sc
+			}
+		}
+		return nil
+	}
+
+	if wantScope != "" && wantScope != "all" {
+		if sc := pick(wantScope); sc != nil {
+			return sc, file, id, 0
+		}
+		return nil, "", "", c.fail("id 里的作用域 %s 不可用（当前可用：%s）", wantScope, describeScopes(all))
+	}
+	if scopeSet && scopeFlag != "all" {
+		if sc := pick(scopeFlag); sc != nil {
+			return sc, file, id, 0
+		}
+		return nil, "", "", c.fail("作用域 %s 不可用（当前可用：%s）", scopeFlag, describeScopes(all))
+	}
+
+	// 自动定位：看这个文件名在哪些作用域里真实存在。
+	var hits []found
+	for _, sc := range all {
+		if _, err := sc.Read(file); err == nil {
+			hits = append(hits, found{scope: sc, entry: store.Entry{File: file}})
+		}
+	}
+	switch len(hits) {
+	case 1:
+		return hits[0].scope, file, id, 0
+	case 0:
+		return nil, "", "", c.fail("记忆 %s 不存在（%s 现有：%s）", id, describeScopes(all), listFiles(all))
+	default:
+		fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，写哪一个必须指定：\n", id, describeScopesOf(hits))
+		for _, h := range hits {
+			entry, _ := h.scope.Read(file)
+			etag := ""
+			if entry != nil {
+				etag = entry.ETag
+			}
+			fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), h.scope.Kind, id, etag)
+		}
+		return nil, "", "", 2
+	}
+}
+
+func describeScopesOf(hits []found) string {
+	names := make([]string, 0, len(hits))
+	for _, h := range hits {
+		names = append(names, string(h.scope.Kind))
+	}
+	return strings.Join(names, " 和 ")
+}
+
+// currentVerb 只用于拼错误里的修复命令。
+func (c *ctx) currentVerb() string {
+	if c.verb != "" {
+		return c.verb
+	}
+	return "edit"
+}
+
+type etagOwner struct {
+	scope *store.Scope
+	etag  string
+}
+
+// etagOwners 找出「同名条目里，etag 等于给定值」的其它作用域。
+func (c *ctx) etagOwners(exclude *store.Scope, id, etag string) []etagOwner {
+	if etag == "" {
+		return nil
+	}
+	var out []etagOwner
+	for _, sc := range c.allScopes() {
+		if sc.Kind == exclude.Kind {
+			continue
+		}
+		entry, err := sc.Read(fileNameOf(id))
+		if err != nil {
+			continue
+		}
+		if entry.ETag == etag {
+			out = append(out, etagOwner{scope: sc, etag: entry.ETag})
+		}
+	}
+	return out
 }
 
 // whenFlag 读 --when，并把 --desc 当作隐藏别名。
@@ -198,7 +346,7 @@ func (c *ctx) readBody(p *parsed) (string, int) {
 }
 
 // mutationFailure 把存储层错误翻译成可操作的中文提示。
-func (c *ctx) mutationFailure(sc *store.Scope, id string, err error) int {
+func (c *ctx) mutationFailure(sc *store.Scope, id, etag string, err error) int {
 	var secret *store.SecretError
 	var titleExists *store.TitleExistsError
 	var etagReq *store.ETagRequiredError
@@ -211,14 +359,32 @@ func (c *ctx) mutationFailure(sc *store.Scope, id string, err error) int {
 		return c.fail("已存在同名记忆 %s/%s（etag %s）；把它当同一条记忆更新就用 stele edit %s --etag %s，否则换个标题",
 			sc.Kind, titleExists.File, titleExists.ETag, idOf(titleExists.File), titleExists.ETag)
 	case errors.Is(err, store.ErrFileNotExists):
-		return c.fail("记忆 %s 在作用域 %s 里不存在；用 stele ls 查看现有 ID", id, sc.Kind)
+		return c.fail("记忆 %s 在 %s 里不存在（%s 现有：%s）", id, sc.Kind, describeScopes(c.allScopes()), listFiles(c.allScopes()))
 	case errors.As(err, &etagReq):
 		if etagReq.Current == "" {
 			return c.usage("%s 必须带 --etag", id)
 		}
 		return c.usage("%s 需要 --etag：当前 etag 是 %s，重跑并带 --etag %s", id, etagReq.Current, etagReq.Current)
 	case errors.As(err, &mismatch):
-		return c.fail("etag 不匹配（当前 %s）：先 stele cat %s 拿到最新 etag 再重试", mismatch.Current, id)
+		// etag 只标识内容，不标识对象：先查它是不是属于另一个作用域的同名条目。
+		owners := c.etagOwners(sc, id, etag)
+		switch len(owners) {
+		case 1:
+			o := owners[0]
+			fmt.Fprintf(c.errw, "错误: 这个 etag 属于 %s 的 %s，不是 %s 的\n", o.scope.Kind, id, sc.Kind)
+			fmt.Fprintf(c.errw, "  %s/%s  etag %s\n", o.scope.Kind, id, o.etag)
+			fmt.Fprintf(c.errw, "改 %s 那条: stele %s %s/%s --etag %s ...\n", o.scope.Kind, c.currentVerb(), o.scope.Kind, id, o.etag)
+			return 1
+		case 0:
+			return c.fail("etag 不匹配（当前 %s）：先 stele cat %s/%s 拿到最新 etag 再重试", mismatch.Current, sc.Kind, id)
+		default:
+			fmt.Fprintf(c.errw, "错误: etag %s 同时匹配 %d 个作用域的同名条目（内容相同），无法判断改哪一条：\n", etag, len(owners))
+			for _, o := range owners {
+				fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), o.scope.Kind, id, o.etag)
+			}
+			fmt.Fprintln(c.errw, "etag 只标识内容，不标识对象；有歧义时请带上作用域。")
+			return 1
+		}
 	case errors.Is(err, store.ErrTitleRequired):
 		return c.usage("标题不能为空")
 	default:

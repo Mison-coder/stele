@@ -44,8 +44,8 @@ func TestDoctorReportsMissingFields(t *testing.T) {
 	writeGlobalFile(t, home, "只有标题.md", "---\ntitle: 只有标题\n---\n\n")
 
 	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
-	if code != 0 {
-		t.Fatalf("doctor 退出码 = %d", code)
+	if code != 1 {
+		t.Fatalf("发现问题时应 exit 1，实际 %d", code)
 	}
 	if !strings.Contains(out, "global/无标题.md: 缺标题") {
 		t.Fatalf("应报告缺标题:\n%s", out)
@@ -53,7 +53,7 @@ func TestDoctorReportsMissingFields(t *testing.T) {
 	if !strings.Contains(out, "global/只有标题.md: 缺 when") {
 		t.Fatalf("应报告缺 when:\n%s", out)
 	}
-	if !strings.Contains(out, "共 2 个问题") {
+	if !strings.Contains(out, "共 3 个问题") {
 		t.Fatalf("问题数不对:\n%s", out)
 	}
 }
@@ -66,13 +66,13 @@ func TestDoctorReportsOversizeBadNameAndReserved(t *testing.T) {
 	writeGlobalFile(t, home, "MEMORY.md", "# v0.1 时代的索引残留\n")
 
 	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
-	if code != 0 {
-		t.Fatalf("doctor 退出码 = %d", code)
+	if code != 1 {
+		t.Fatalf("发现问题时应 exit 1，实际 %d", code)
 	}
-	if !strings.Contains(out, "global/大文件.md: 单文件超过 64KB") {
+	if !strings.Contains(out, "global/大文件.md: 过大（") {
 		t.Fatalf("应报告超长:\n%s", out)
 	}
-	if !strings.Contains(out, "global/两个 空格.md: 文件名不规范") {
+	if !strings.Contains(out, "global/两个 空格.md: 文件名含空格") {
 		t.Fatalf("应报告文件名不规范:\n%s", out)
 	}
 	if !strings.Contains(out, "global/MEMORY.md: 文件名是 v0.1 的索引保留名") {
@@ -85,8 +85,8 @@ func TestDoctorReportsSecretWithoutEcho(t *testing.T) {
 	writeGlobalFile(t, home, "泄漏.md", "---\ntitle: 泄漏\nwhen: 触发\n---\n\ntoken ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789\n")
 
 	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
-	if code != 0 {
-		t.Fatalf("doctor 退出码 = %d", code)
+	if code != 1 {
+		t.Fatalf("发现问题时应 exit 1，实际 %d", code)
 	}
 	if !strings.Contains(out, "global/泄漏.md: 命中密钥规则 github_token") {
 		t.Fatalf("应报告密钥命中:\n%s", out)
@@ -118,5 +118,19 @@ func TestDoctorIsReadOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "global", "MEMORY.md")); !os.IsNotExist(err) {
 		t.Fatal("doctor 不应生成索引文件")
+	}
+}
+
+// 密钥命中的文件，任何报告都不得回显原文（包括 when 降级值的预览）。
+func TestDoctorNeverEchoesSecretInAnyDetail(t *testing.T) {
+	home, _ := setup(t)
+	writeGlobalFile(t, home, "带密钥.md", "token ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789\n")
+
+	_, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if strings.Contains(out, "ghp_AbCdEf") {
+		t.Fatalf("doctor 回显了密钥原文:\n%s", out)
+	}
+	if !strings.Contains(out, "回退值不展示：该文件命中密钥规则") {
+		t.Fatalf("应说明为何不展示降级值:\n%s", out)
 	}
 }

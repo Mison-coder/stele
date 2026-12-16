@@ -46,6 +46,10 @@ type ctx struct {
 	out   io.Writer
 	errw  io.Writer
 	in    io.Reader
+	// noProject 表示当前目录不在 git 仓库里，--scope all 因此只查到了 global。
+	noProject bool
+	// verb 是当前动词，用于把修复命令拼回去（edit/rm）。
+	verb string
 }
 
 func (c *ctx) dispatch(argv []string) int {
@@ -64,6 +68,7 @@ func (c *ctx) dispatch(argv []string) int {
 		return c.runLs(argv, true)
 	}
 	cmd, rest := argv[0], argv[1:]
+	c.verb = cmd
 	switch cmd {
 	case "ls":
 		return c.runLs(rest, false)
@@ -83,6 +88,14 @@ func (c *ctx) dispatch(argv []string) int {
 		return c.usage("write 已拆成两个动词：新建用 stele add，更新用 stele edit")
 	default:
 		return c.usage("未知命令 %q", cmd)
+	}
+}
+
+// noteNoProject 在 --scope all 静默少查了 project 时给一行提示。
+// 否则「没有这条记忆」看起来是完整结论，实际只是没查。
+func (c *ctx) noteNoProject() {
+	if c.noProject {
+		fmt.Fprintln(c.errw, "注意: 当前目录不在 git 仓库内，只查了 global（project 作用域不可用）")
 	}
 }
 
@@ -113,7 +126,9 @@ func (c *ctx) scopesFor(name string) ([]*store.Scope, error) {
 		scopes := make([]*store.Scope, 0, 2)
 		if project, err := c.store.ProjectScope(); err == nil {
 			scopes = append(scopes, project)
-		} else if !errors.Is(err, store.ErrNoRepo) {
+		} else if errors.Is(err, store.ErrNoRepo) {
+			c.noProject = true
+		} else {
 			return nil, err
 		}
 		return append(scopes, c.store.GlobalScope()), nil
@@ -136,7 +151,7 @@ func (c *ctx) scopesFor(name string) ([]*store.Scope, error) {
 // singleScope 解析只允许一个作用域的写操作参数。
 func (c *ctx) singleScope(name string) (*store.Scope, int) {
 	if name == "all" {
-		return nil, c.usage("%v（写操作只能指定 project 或 global）", errBadScope)
+		return nil, c.usage("写操作必须指定作用域：--scope project 或 --scope global（all 只用于读）")
 	}
 	scopes, err := c.scopesFor(name)
 	if err != nil {

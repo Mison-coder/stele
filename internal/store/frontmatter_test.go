@@ -80,10 +80,13 @@ func TestParseDocAcceptsAliasKeys(t *testing.T) {
 	if parsed.Title != "旧名字" || parsed.When != "旧触发条件" {
 		t.Fatalf("别名没有生效: %#v", parsed)
 	}
-	// 写回时收敛到 title / when 两个规范键。
+	// 读时认别名，写回时保留用户原本写的键名（不要把人手写的历史字段改名）。
 	out := RenderDoc(parsed)
-	if !strings.HasPrefix(out, "---\ntitle: 旧名字\nwhen: 旧触发条件\n---\n") {
-		t.Fatalf("别名没有归一:\n%s", out)
+	if !strings.HasPrefix(out, "---\nname: 旧名字\ndescription: 旧触发条件\n---\n") {
+		t.Fatalf("写回不该改变原键名:\n%s", out)
+	}
+	if strings.Contains(out, "title:") || strings.Contains(out, "when:") {
+		t.Fatalf("不该插入规范键名:\n%s", out)
 	}
 
 	desc := ParseDoc("y.md", "---\ntitle: T\ndesc: 用 desc 写的场景\n---\n\n正文\n")

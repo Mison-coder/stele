@@ -81,3 +81,17 @@ func normalizeID(s string) string {
 	}
 	return s + ".md"
 }
+
+// parseRef 解析「可选的 scope/ 前缀 + id」。
+// scope 只认 project / global / all；其它前缀整串当 id（保护手写的怪文件名，
+// 最终由文件名校验报出「不能包含 /」这种更准确的错）。
+func parseRef(raw string) (scope, id string) {
+	raw = strings.TrimSpace(raw)
+	if i := strings.IndexByte(raw, '/'); i > 0 {
+		switch head := raw[:i]; head {
+		case "project", "global", "all":
+			return head, normalizeID(raw[i+1:])
+		}
+	}
+	return "", normalizeID(raw)
+}

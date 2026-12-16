@@ -12,6 +12,8 @@ type Doc struct {
 	Title string
 	When  string
 	Body  string
+	// Rank 是同分时的作用域权重：0 = project（更具体，优先），1 = global。
+	Rank int
 }
 
 // Hit 是一条结果，Index 指向调用方传入的切片下标。
@@ -31,7 +33,11 @@ func Rank(query string, docs []Doc) []Hit {
 		if hits[a].Score != hits[b].Score {
 			return hits[a].Score > hits[b].Score
 		}
-		return docs[hits[a].Index].File < docs[hits[b].Index].File
+		da, db := docs[hits[a].Index], docs[hits[b].Index]
+		if da.Rank != db.Rank {
+			return da.Rank < db.Rank // project 在前
+		}
+		return da.File < db.File
 	})
 	return hits
 }

@@ -53,12 +53,14 @@ stele ls
 | `stele` / `stele ls` | 列出记忆（最近改过的在前），裸 `stele` 附带动作提示 |
 | `stele cat <id>` | 读一条，顺便拿到 etag（一次最多 5 条） |
 | `stele add --title T [--when W]` | 新建；正文接位置参数或 `--stdin` |
-| `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么 |
+| `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位 |
 | `stele rm <id> --etag E` | 删除 |
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
 | `stele doctor` | 只读体检：缺标题、缺 when、超 64KB、文件名不规范、命中密钥 |
 
 `ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
+id 还可以带作用域前缀：`stele cat global/foo`。project 和 global 出现同名条目时，
+读会报歧义并列出两条，写必须显式指定——不会替你选，也不会改错对象。
 
 真实输出：
 
@@ -114,6 +116,7 @@ when: 涉及生产发布或上线交接时触发
 **`add` 与 `edit` 分开。** 一个动词带模式开关时，模型很容易用错（「更新」写成新建、或反之）。拆开以后每个动词只有一种语义：`add` 撞名直接报错并给出当前 etag，`edit` 必须带 etag。
 
 **etag 不是并发设施。** 并发靠目录锁和原子写。etag 的作用是拦住「没读过就覆盖」，并让失败后的重试有确定依据。
+拿错了作用域的 etag？写入被拒时 stele 会先诊断它属于谁，给出带作用域的修复命令，而不是让你误以为 etag 过期。
 
 **密钥拦截没有逃生口。** 17 类高置信度凭证正则命中即拒，刻意不提供 `--allow-secret`：一个能被 prompt 诱导使用的开关等于没有防线。
 

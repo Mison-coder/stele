@@ -22,13 +22,13 @@ func (c *ctx) printHelp() {
   stele                                   无参数等价于 stele ls --scope all，并附可用动作
   stele ls   [--scope all|project|global] [--json]
   stele cat  [--scope all] <id>... [--json]            一次最多 5 条
-  stele add  --title <标题> [--when <什么场景该想起它>]
+  stele add  --title <标题> [--when <触发条件> | --no-when]
            [--scope project] [--stdin] [--json] [正文...]
   stele edit <id> [--scope project] --etag <etag>
            [--title <标题>] [--when <场景>] [--stdin] [--json] [正文...]
   stele rm   <id> [--scope project] --etag <etag> [--json]
   stele find <关键词...> [--scope all] [--limit 8] [--json]
-  stele doctor [--scope all] [--json]
+  stele doctor [--scope all] [--json]   # 只读体检；发现问题时文本模式 exit 1
   stele version
 
 作用域:
@@ -46,6 +46,7 @@ func (c *ctx) printHelp() {
   add 撞名会报错并给出当前 etag，改用 stele edit 更新，绝不覆盖。
   edit / rm 必须带 --etag：etag 缺失时错误信息会直接给出当前 etag。
   edit 未给的 --title / --when 继承原值，未给正文则正文不变。
+  id 可带作用域前缀：project/<id> 或 global/<id>（跨作用域同名时必须显式）。
   多行正文用 --stdin（位置参数会按空格拼成一行）。
 
 退出码:

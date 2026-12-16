@@ -56,7 +56,7 @@ ${STELE_HOME:-~/.stele}/
 ```markdown
 ---
 title: 发版审批人
-desc: 涉及生产发布或上线交接时触发
+when: 涉及生产发布或上线交接时触发
 ---
 
 本项目每次发版前必须由小周审批，再执行 scripts/deploy.sh。
@@ -65,7 +65,7 @@ desc: 涉及生产发布或上线交接时触发
 **How to apply:** 准备交接单时固定填小周。
 ```
 
-- 只有两个字段：`title`（标题）、`desc`（**什么场景该想起它**，不是内容摘要）。
+- 只有两个字段：`title`（标题）、`when`（**什么场景该想起它**，不是内容摘要）。
 - 两个字段都可省略：`title` 退化到首个 `# 标题`，再退化到文件名；`desc` 退化到首个非空非标题行。
 - **其他 frontmatter 键原样保留**：`stele edit` 只改它认识的键，人写的自定义字段不会被抹掉。
 - 文件名 = `<slug(title)>.md`，保留中英文与数字，其余转 `_`，≤ 48 字。
@@ -78,8 +78,8 @@ desc: 涉及生产发布或上线交接时触发
 stele                                     # = stele ls --scope all，并附动作提示
 stele ls   [--scope all|project|global] [--json]
 stele cat  [--scope all] <id>...          # 一次最多 5 个
-stele add  --title T [--desc D] [--scope project] [--stdin] [正文...]
-stele edit <id> [--scope project] --etag E [--title T] [--desc D] [--stdin] [正文...]
+stele add  --title T [--when W] [--scope project] [--stdin] [正文...]
+stele edit <id> [--scope project] --etag E [--title T] [--when W] [--stdin] [正文...]
 stele rm   <id> [--scope project] --etag E
 stele find <关键词...> [--scope all] [--limit 8]
 stele doctor [--scope all]
@@ -90,12 +90,44 @@ stele version
 
 - **`add` 与 `edit` 分开**。v0.1 用一个 `write` 带模式开关，导致「按文档更新会失败」这类问题；拆开以后每个动词只有一种语义。
 - **`add` 撞名直接报错**，提示改用 `stele edit`（附当前 etag），绝不静默覆盖。
-- **`edit` 的元数据自动继承**：只给 `--etag` 和新正文也能改，`title`/`desc` 保持原样；只给 `--desc` 则只改描述、正文不动。
+- **`edit` 的元数据自动继承**：只给 `--etag` 和新正文也能改，`title`/`when` 保持原样；只给 `--when` 则只改触发条件、正文不动。
 - **`rm` 必须带 etag**。
 - `ls` 按 mtime 倒序（最近的在前），每行 `ID  AGE  TITLE — DESC`。
 - 全部支持 `--json`：`ls`/`cat`/`find` 返回数组，`doctor` 返回对象。
 
-## 5. 投递：为什么不要 MCP
+## 5. 作用域模型：同名即歧义
+
+v0.2.1 引入的核心规则只有一条：
+
+> **「同名条目跨作用域并存」是唯一需要消歧的状态；其它一切保持现状。**
+
+为什么需要这条规则：`etag` 是纯内容哈希（sha256 前 12 位），语义是「内容版本」而非「对象版本」。
+project 与 global 各有一条同名条目时，拿 global 的 etag 去写 project 的那条，
+v0.2 会报「etag 不匹配」——看起来是 etag 过期，实际是**改错了对象**。
+更糟的变体：两边内容相同 → etag 相同 → `edit --etag <它>` 会**零报错地改 project**。
+
+落地方式：
+
+- **id 可带作用域前缀**：`project/<id>`、`global/<id>`。`cat` 刚打印过的形式可以直接复制粘贴。
+- **读**：`cat` 默认 `--scope all`；任一 id 在 ≥2 个作用域并存 → 报错并列出两条（含 etag 与 age），
+  不静默选一个。无并存时 `stele cat foo` 零额外输入。
+- **写**：`edit`/`rm` 未显式给作用域时**自动定位**——只在唯一作用域存在就直接改它（比强制 `--scope` 更省），
+  多个作用域并存则报错要求显式，一个都没有则报不存在并列出候选。
+- **etag 归属诊断**：写入被 etag 拒绝时，先查这个 etag 是不是属于另一作用域的同名条目；
+  是则报「这个 etag 属于 global 的 X，不是 project 的」，并给出带作用域的修复命令；
+  内容相同（etag 同时匹配多个作用域）则强制显式。
+- **add 预防**：写入成功但另一作用域已有同名条目时，当场提示一次——歧义是在这里制造的，
+  也应该在这里说，而不是等下次 `cat` 撞墙。
+- **doctor 兜底**：`cross_scope_dup` 报告所有跨作用域同名（内容相同时建议删一份）；
+  `id_collision` 报告大小写敏感文件系统上 `foo.md` 与 `foo.MD` 映射成同一 id 的静默遮蔽。
+
+为什么不用别的方案：
+
+- 读默认改 `--scope project`：非 git 目录全部失效，跨项目记忆不可达。否决。
+- 写默认强制显式：每次多两个 token，模型更容易漏。否决。
+- etag 携带作用域：破坏「etag = 内容哈希」的已承诺语义，且等价收益已由归属诊断拿到。否决。
+
+## 6. 投递：为什么不要 MCP
 
 Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用重启、不用维护 JSON-RPC，出错信息直接可读。
 
@@ -107,19 +139,24 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
 
 三条都不改客户端行为：不注册 hook、不接管 `autoMemoryDirectory`、不往仓库写文件。
 
-## 6. 各 harness 落点
+## 7. 各 harness 落点
 
 （见 `docs/HARNESS.md`，含证据与置信度）
 
-## 7. 安全
+## 8. 安全
 
 - 写盘前扫 17 类凭证正则，命中即拒，**无绕过开关**。
 - 自动剥离 `<private>...</private>`。
 - 文件名只允许单段 `*.md`（大小写不敏感地排除 `MEMORY.md` 之类保留名）；逐级 `Lstat` 拒绝软链文件写入（允许记忆目录本身是软链）。
 - 权限：目录 `0700`，文件 `0600`；原子写（临时文件 + `fsync` + `rename`）。
 - `add` 在目录锁内完成「查重名 → 落盘」，并发不会产生两个同名文件。
+- **假定本地文件系统**：`flock` 在 NFS/SMB 上语义不可靠；把 `~/.stele` 放到网络家目录时，
+  并发保护会退化（读取不受影响）。`doctor` 会发现改名残留，但不会修复它。
+- 已知限制：`Read` 回显的文件名取自用户输入而非磁盘真实名（大小写不敏感文件系统上
+  `cat FOO` 回显 `FOO` 而真实文件是 `foo`）；危害仅限显示，`doctor` 的 `id_collision`
+  检查能发现真正的遮蔽冲突。
 - 已知限制：Windows 上没有跨进程锁。
 
-## 8. 验收
+## 9. 验收
 
 `verify.sh` 八步：构建 → `go vet` → `go test -race` → 冷启动 → add/cat/edit/rm 往返 → etag 冲突 → 密钥拦截 → 安装脚本插入/幂等/卸载逐字节还原。全部在临时目录里跑。

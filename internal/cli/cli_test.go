@@ -153,10 +153,10 @@ func TestAddCatEditRemoveRoundTrip(t *testing.T) {
 
 func TestAddRejectsDuplicateAndSuggestsEdit(t *testing.T) {
 	setup(t)
-	if code, _, _ := runCLI(t, "", "add", "--scope", "global", "--title", "同名", "第一版"); code != 0 {
+	if code, _, _ := runCLI(t, "", "add", "--scope", "global", "--title", "同名", "--when", "同名测试", "第一版"); code != 0 {
 		t.Fatal("首次 add 应成功")
 	}
-	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "同名", "第二版")
+	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "同名", "--when", "同名测试", "第二版")
 	if code != 1 {
 		t.Fatalf("同名 add 应失败，code=%d", code)
 	}
@@ -202,7 +202,7 @@ func TestProjectScopeRequiresRepo(t *testing.T) {
 	if code != 1 || !strings.Contains(errOut, "--scope global") || !strings.Contains(errOut, "git init") {
 		t.Fatalf("非仓库应给出可操作提示: code=%d stderr=%s", code, errOut)
 	}
-	code, _, errOut = runCLI(t, "", "add", "--title", "x", "正文")
+	code, _, errOut = runCLI(t, "", "add", "--title", "x", "--when", "非仓库场景", "正文")
 	if code != 1 || !strings.Contains(errOut, "--scope global") {
 		t.Fatalf("默认 project 作用域应失败: code=%d stderr=%s", code, errOut)
 	}
@@ -244,7 +244,7 @@ func TestProjectScopeInRepo(t *testing.T) {
 func TestSecretBlockedAndPrivateStripped(t *testing.T) {
 	setup(t)
 	secret := "sk-ant-api03-AaBbCcDdEeFfGgHh"
-	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "泄漏", "token "+secret)
+	code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "泄漏", "--when", "密钥测试", "token "+secret)
 	if code != 1 {
 		t.Fatalf("密钥应被拒绝: code=%d stderr=%s", code, errOut)
 	}
@@ -255,7 +255,7 @@ func TestSecretBlockedAndPrivateStripped(t *testing.T) {
 		t.Fatalf("错误信息不应回显原文: %s", errOut)
 	}
 
-	code, _, errOut = runCLI(t, "", "add", "--scope", "global", "--title", "隐私",
+	code, _, errOut = runCLI(t, "", "add", "--scope", "global", "--title", "隐私", "--when", "隐私测试",
 		"公开部分\n<private>不该落盘的内容</private>\n结尾")
 	if code != 0 {
 		t.Fatalf("剥离 private 后应成功: %s", errOut)
@@ -269,7 +269,7 @@ func TestSecretBlockedAndPrivateStripped(t *testing.T) {
 func TestCatLimitsAndMissingFile(t *testing.T) {
 	setup(t)
 	for _, title := range []string{"甲", "乙"} {
-		if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", title, "正文"); code != 0 {
+		if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", title, "--when", "批量准备", "正文"); code != 0 {
 			t.Fatalf("准备数据失败: %s", errOut)
 		}
 	}
@@ -351,5 +351,157 @@ func TestHelpFlagsAndHandWrittenFileShowsUp(t *testing.T) {
 	}
 	if !strings.Contains(out, "手写  ") || !strings.Contains(out, "手写条目 — 手工触发") {
 		t.Fatalf("手写文件应直接出现在列表里:\n%s", out)
+	}
+}
+
+// 跨作用域同名时 cat 不能静默选一条。
+func TestCatCrossScopeAmbiguity(t *testing.T) {
+	setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--title", "审批人", "--when", "项目场景", "项目内容"); code != 0 {
+		t.Fatal(errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "审批人", "--when", "全局场景", "全局内容"); code != 0 {
+		t.Fatal(errOut)
+	}
+
+	code, _, errOut := runCLI(t, "", "cat", "审批人")
+	if code != 1 {
+		t.Fatalf("歧义应 exit 1，实际 %d", code)
+	}
+	for _, want := range []string{"project 和 global", "project/审批人", "global/审批人", "stele cat project/审批人"} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("歧义提示缺 %q:\n%s", want, errOut)
+		}
+	}
+
+	// 显式限定后必须能读，且输出的是限定 id。
+	code, out, _ := runCLI(t, "", "cat", "global/审批人")
+	if code != 0 || !strings.Contains(out, "# 审批人 (global/审批人)") {
+		t.Fatalf("global/ 前缀应能读: code=%d\n%s", code, out)
+	}
+}
+
+// 唯一作用域有它时，edit/rm 不需要 --scope（自动定位）。
+func TestEditAutoLocatesSingleScope(t *testing.T) {
+	setupRepo(t)
+	_, _, _ = runCLI(t, "", "add", "--scope", "global", "--title", "只在全局", "--when", "全局约定", "内容")
+	_, out, _ := runCLI(t, "", "cat", "只在全局", "--json")
+	etag := decodeArray(t, out)[0]["etag"].(string)
+
+	// project 里没有它；edit 不带 --scope 应该自动找到 global。
+	code, _, errOut := runCLI(t, "", "edit", "只在全局", "--etag", etag, "新内容")
+	if code != 0 {
+		t.Fatalf("自动定位失败: %s", errOut)
+	}
+}
+
+// 拿另一作用域的 etag 写，必须被诊断为「etag 属于别处」而不是「etag 过期」。
+func TestEditETagOwnershipDiagnosis(t *testing.T) {
+	setupRepo(t)
+	_, _, _ = runCLI(t, "", "add", "--title", "审批人", "--when", "项目场景", "项目内容甲")
+	_, _, _ = runCLI(t, "", "add", "--scope", "global", "--title", "审批人", "--when", "全局场景", "全局内容乙")
+	_, out, _ := runCLI(t, "", "cat", "global/审批人", "--json")
+	globalTag := decodeArray(t, out)[0]["etag"].(string)
+
+	code, _, errOut := runCLI(t, "", "edit", "project/审批人", "--etag", globalTag, "被篡改")
+	if code != 1 {
+		t.Fatalf("应被拒绝，code=%d", code)
+	}
+	for _, want := range []string{"这个 etag 属于 global 的 审批人", "stele edit global/审批人"} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("缺 %q:\n%s", want, errOut)
+		}
+	}
+}
+
+// 两个作用域内容相同 → etag 相同 → 不能静默改 project。
+func TestSameContentSameETagBlocked(t *testing.T) {
+	setupRepo(t)
+	_, _, _ = runCLI(t, "", "add", "--title", "同内容", "--when", "同场景", "一模一样")
+	_, _, _ = runCLI(t, "", "add", "--scope", "global", "--title", "同内容", "--when", "同场景", "一模一样")
+	_, out, _ := runCLI(t, "", "cat", "global/同内容", "--json")
+	tag := decodeArray(t, out)[0]["etag"].(string)
+
+	code, _, errOut := runCLI(t, "", "edit", "同内容", "--etag", tag, "被篡改")
+	if code != 2 {
+		t.Fatalf("内容相同时也必须报歧义，code=%d\n%s", code, errOut)
+	}
+	if !strings.Contains(errOut, "写哪一个必须指定") {
+		t.Fatalf("应要求显式:\n%s", errOut)
+	}
+}
+
+// add 制造歧义的那一刻就要提醒，而不是等 cat 撞墙。
+func TestAddTwinNotice(t *testing.T) {
+	setupRepo(t)
+	_, _, _ = runCLI(t, "", "add", "--title", "审批人", "--when", "项目场景", "项目内容")
+	code, out, _ := runCLI(t, "", "add", "--scope", "global", "--title", "审批人", "--when", "全局场景", "全局内容")
+	if code != 0 {
+		t.Fatal("add 本身应成功")
+	}
+	if !strings.Contains(out, "注意: project 里已有同名条目") {
+		t.Fatalf("缺提示:\n%s", out)
+	}
+}
+
+// 非 git 目录读操作要说明「只查了 global」。
+func TestNoProjectNotice(t *testing.T) {
+	setup(t)
+	_, _, _ = runCLI(t, "", "add", "--scope", "global", "--title", "全局条目", "--when", "全局场景", "内容")
+	code, out, errOut := runCLI(t, "", "ls")
+	if code != 0 {
+		t.Fatal("ls 应成功")
+	}
+	if !strings.Contains(errOut, "只查了 global") {
+		t.Fatalf("stderr 应有提示:\n%s", errOut)
+	}
+	if !strings.Contains(out, "全局条目") {
+		t.Fatalf("global 条目应列出:\n%s", out)
+	}
+}
+
+// 正文以 --- 分隔线开头的手写文件，不能被吃成 frontmatter。
+func TestFrontmatterHypothesisHR(t *testing.T) {
+	home, _ := setup(t)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := "---\n默认分支是 main，PR 必须合并到 main。\n---\n补充：hotfix 走 hotfix/ 前缀。\n"
+	if err := os.WriteFile(filepath.Join(dir, "hr.md"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ := runCLI(t, "", "cat", "hr", "--scope", "global", "--json")
+	entries := decodeArray(t, out)
+	body := entries[0]["body"].(string)
+	if !strings.Contains(body, "默认分支是 main") || !strings.Contains(body, "补充：hotfix") {
+		t.Fatalf("正文被吃了:\n%q", body)
+	}
+}
+
+// when 降级不能取 **Why:** / 代码围栏 / 表格行这些结构。
+func TestWhenFallbackSkipsStructuralLines(t *testing.T) {
+	home, _ := setup(t)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"强调.md": "# 部署窗口\n\n**Why:** 2024 年出过事故。\n\n正常流程说明放在后面。\n",
+		"围栏.md": "# 构建\n\n```sh\nmake all\n```\n构建前先核对环境变量。\n",
+		"引用.md": "# 规范\n\n> 注：这是引用块。\n\n真实的触发条件在后面这一行。\n",
+	}
+	for name, content := range cases {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out, _ := runCLI(t, "", "ls", "--scope", "global", "--json")
+	entries := decodeArray(t, out)
+	for _, e := range entries {
+		when, _ := e["when"].(string)
+		if strings.HasPrefix(when, "**") || strings.HasPrefix(when, "```") || strings.HasPrefix(when, ">") {
+			t.Fatalf("%s 的 when 降级取了结构行: %q", e["file"], when)
+		}
 	}
 }

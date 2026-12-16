@@ -12,6 +12,9 @@ import (
 	"stele/internal/guard"
 )
 
+// ErrNotMemory 表示路径不是常规文件（软链等），不当作记忆。
+var ErrNotMemory = errors.New("不是常规文件")
+
 // Kind 是作用域类型。
 type Kind string
 
@@ -104,7 +107,12 @@ func (sc *Scope) List() ([]Entry, error) {
 		}
 		entry, err := sc.readEntry(name)
 		if err != nil {
-			return nil, err
+			// 单个文件读不动（权限/损坏）不该让整个列表失败；
+			// doctor 会对 unreadable 单独报告。
+			if !errors.Is(err, ErrNotMemory) {
+				return nil, err
+			}
+			continue
 		}
 		entries = append(entries, *entry)
 	}
@@ -135,6 +143,9 @@ func (sc *Scope) Raw(file string) ([]byte, error) {
 
 func (sc *Scope) readEntry(file string) (*Entry, error) {
 	path := sc.FilePath(file)
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s 不是常规文件（软链/设备文件不当作记忆）", ErrNotMemory, file)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

@@ -41,6 +41,7 @@ func (c *ctx) runCat(argv []string) int {
 		return c.usage("一次最多读取 %d 条（收到 %d 个）", maxCatFiles, len(p.pos))
 	}
 	scopes, err := c.scopesFor(p.str("scope", "all"))
+	c.noteNoProject()
 	if err != nil {
 		if errors.Is(err, errBadScope) {
 			return c.usage("%v", err)
@@ -48,22 +49,37 @@ func (c *ctx) runCat(argv []string) int {
 		return c.fail("%v", err)
 	}
 
-	type found struct {
-		scope *store.Scope
-		entry store.Entry
-	}
 	hits := make([]found, 0, len(p.pos))
+	missing := make([]string, 0)
 	for _, arg := range p.pos {
-		entry, scope, ok, err := lookupFile(scopes, fileNameOf(arg))
+		wantScope, file := parseRef(arg)
+		use, code := c.pickReadScopes(scopes, wantScope)
+		if code != 0 {
+			return code
+		}
+		got, err := collectHits(use, file)
 		if err != nil {
 			return c.fail("%v", err)
 		}
-		if !ok {
-			return c.fail("记忆不存在：%s（%s 现有：%s）", arg, describeScopes(scopes), listFiles(scopes))
+		switch len(got) {
+		case 0:
+			missing = append(missing, fmt.Sprintf("%s（%s 现有：%s）", arg, describeScopes(use), listFiles(use)))
+		case 1:
+			hits = append(hits, got[0])
+		default:
+			return c.ambiguous(arg, got)
 		}
-		hits = append(hits, found{scope: scope, entry: *entry})
 	}
+	// 缺失逐条报，不影响读到的条目输出（先输出再报错，让一次多读不白跑）。
+	defer func() {
+		for _, m := range missing {
+			fmt.Fprintf(c.errw, "记忆不存在：%s\n", m)
+		}
+	}()
 
+	if len(missing) > 0 && !p.boolean("json") {
+		// 文本模式：输出完已有条目再逐条报缺失（上面 defer 已打印）。
+	}
 	if p.boolean("json") {
 		items := make([]catItem, 0, len(hits))
 		for _, hit := range hits {
@@ -78,7 +94,7 @@ func (c *ctx) runCat(argv []string) int {
 			fmt.Fprint(c.out, "\n---\n")
 		}
 		doc := hit.entry.Doc
-		fmt.Fprintf(c.out, "# %s (%s/%s)\n", doc.Title, hit.scope.Kind, hit.entry.File)
+		fmt.Fprintf(c.out, "# %s (%s/%s)\n", doc.Title, hit.scope.Kind, hit.entry.ID())
 		fmt.Fprintf(c.out, "etag: %s | age: %s\n", hit.entry.ETag, ageOf(hit.entry.MTime))
 		if doc.When != "" {
 			fmt.Fprintf(c.out, "when: %s\n", doc.When)
@@ -87,22 +103,64 @@ func (c *ctx) runCat(argv []string) int {
 			fmt.Fprint(c.out, "\n"+doc.Body+"\n")
 		}
 	}
+	if len(missing) > 0 {
+		return 1
+	}
 	return 0
 }
 
-// lookupFile 按作用域顺序找第一个存在的文件。
-func lookupFile(scopes []*store.Scope, name string) (*store.Entry, *store.Scope, bool, error) {
+type found struct {
+	scope *store.Scope
+	entry store.Entry
+}
+
+// collectHits 收集某个文件名在所有给定作用域里的命中。不做「取第一个」——
+// 跨作用域同名并存时必须让调用方看见，而不是替它选一条。
+func collectHits(scopes []*store.Scope, name string) ([]found, error) {
+	var out []found
 	for _, sc := range scopes {
 		entry, err := sc.Read(name)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, nil, false, err
+			return nil, err
 		}
-		return entry, sc, true, nil
+		out = append(out, found{scope: sc, entry: *entry})
 	}
-	return nil, nil, false, nil
+	return out, nil
+}
+
+// pickReadScopes 按 id 里显式写的作用域过滤；与 --scope 冲突时算用法错误。
+func (c *ctx) pickReadScopes(scopes []*store.Scope, want string) ([]*store.Scope, int) {
+	if want == "" || want == "all" {
+		return scopes, 0
+	}
+	for _, sc := range scopes {
+		if string(sc.Kind) == want {
+			return []*store.Scope{sc}, 0
+		}
+	}
+	return nil, c.fail("id 里的作用域 %s 不可用（当前可用：%s）", want, describeScopes(scopes))
+}
+
+// ambiguous 在跨作用域同名并存时报错，并给出可直接粘贴的两条命令。
+func (c *ctx) ambiguous(id string, hits []found) int {
+	names := make([]string, 0, len(hits))
+	for _, h := range hits {
+		names = append(names, string(h.scope.Kind))
+	}
+	fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，不能自动选一条：\n", id, strings.Join(names, " 和 "))
+	for _, h := range hits {
+		fmt.Fprintf(c.errw, "  %s/%s  etag %s  %s  %s\n", h.scope.Kind, h.entry.ID(), h.entry.ETag, ageOf(h.entry.MTime), h.entry.Doc.Title)
+	}
+	qual := make([]string, 0, len(hits))
+	for _, h := range hits {
+		qual = append(qual, string(h.scope.Kind)+"/"+h.entry.ID())
+	}
+	fmt.Fprintf(c.errw, "读其中一条: %s stele cat %s\n", "", qual[0])
+	fmt.Fprintf(c.errw, "两条都要看:   stele cat %s\n", strings.Join(qual, " "))
+	return 1
 }
 
 func listFiles(scopes []*store.Scope) string {

@@ -11,8 +11,15 @@ import (
 	"stele/internal/store"
 )
 
-// maxMemoryBytes 是单条记忆的体积上限（体检阈值，不阻止写入）。
-const maxMemoryBytes = 64 * 1024
+// 单条记忆的体积分档（只报告，不阻止写入）。
+// 成本不是磁盘而是 cat 时的上下文占用：中文 8KB 已接近 3k token。
+const (
+	warnMemoryBytes = 8 * 1024
+	hugeMemoryBytes = 32 * 1024
+)
+
+// trashPrefix 是改名过程中旧文件的临时前缀（List 会跳过点文件）。
+const trashPrefix = ".stele-trash-"
 
 type doctorIssue struct {
 	Scope  string `json:"scope"`
@@ -30,6 +37,7 @@ func (c *ctx) runDoctor(argv []string) int {
 		return c.usage("doctor 不接受位置参数（收到了 %q）", strings.Join(p.pos, " "))
 	}
 	scopes, err := c.scopesFor(p.str("scope", "all"))
+	c.noteNoProject()
 	if err != nil {
 		if errors.Is(err, errBadScope) {
 			return c.usage("%v", err)
@@ -46,6 +54,9 @@ func (c *ctx) runDoctor(argv []string) int {
 		issues = append(issues, items...)
 	}
 
+	issues = append(issues, c.crossScopeDuplicates(scopes)...)
+	issues = append(issues, c.orphanProjects(scopes)...)
+
 	if p.boolean("json") {
 		return c.writeJSON(map[string]any{"ok": len(issues) == 0, "issues": issues})
 	}
@@ -57,7 +68,7 @@ func (c *ctx) runDoctor(argv []string) int {
 		return 0
 	}
 	fmt.Fprintf(c.out, "共 %d 个问题\n", len(issues))
-	return 0
+	return 1
 }
 
 // checkScope 只读地检查一个作用域：不落盘、不加锁、不改任何东西。
@@ -75,10 +86,17 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 		issues = append(issues, doctorIssue{Scope: string(sc.Kind), File: file, Kind: kind, Detail: detail})
 	}
 
-	// 保留名（如 MEMORY.md）不会被 List 收录，这里单独点出来，避免用户以为它还在生效。
+	// 保留名与改名残留不会被 List 收录，这里单独点出来。
 	if dirents, derr := os.ReadDir(sc.Dir); derr == nil {
 		for _, de := range dirents {
-			if de.IsDir() || !strings.EqualFold(filepath.Ext(de.Name()), ".md") {
+			if de.IsDir() {
+				continue
+			}
+			if strings.HasPrefix(de.Name(), trashPrefix) {
+				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删")
+				continue
+			}
+			if !strings.EqualFold(filepath.Ext(de.Name()), ".md") {
 				continue
 			}
 			if guard.IsReservedName(de.Name()) {
@@ -86,23 +104,50 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 			}
 		}
 	}
+	// id 撞车：大小写敏感文件系统上 foo.md 与 foo.MD 会映射成同一个 id，
+	// 后一条会静默遮蔽前一条。
+	byID := make(map[string][]string, len(entries))
+	for _, e := range entries {
+		byID[strings.ToLower(e.ID())] = append(byID[strings.ToLower(e.ID())], e.File)
+	}
+	for id, files := range byID {
+		if len(files) > 1 {
+			report(files[0], "id_collision", fmt.Sprintf("这些文件映射到同一个 id %q：%s（只改一条时另一条会被遮蔽）", id, strings.Join(files, ", ")))
+		}
+	}
+
 	for _, e := range entries {
 		stem := strings.TrimSuffix(e.File, filepath.Ext(e.File))
+		raw, rawErr := sc.Raw(e.File)
+		hasSecret := rawErr == nil && func() bool {
+			_, hit := guard.ScanSecrets(string(raw))
+			return hit
+		}()
 		if e.Doc.StoredTitle == "" && store.HeadingText(e.Doc.Body) == "" {
 			report(e.File, "no_title", "缺标题：没有 frontmatter title，也没有 `# 标题` 行（当前回退到文件名）")
 		}
-		if e.Doc.When == "" {
-			report(e.File, "no_when", "缺 when：没有 frontmatter when，正文里也没有非空非标题行")
+		// 判 StoredWhen 而不是生效值：降级值会让「从没写过 when」看起来正常。
+		// 密钥命中的文件不回显任何原文（包括降级值预览）。
+		if e.Doc.StoredWhen == "" {
+			if e.Doc.When == "" {
+				report(e.File, "no_when", "缺 when：没有 frontmatter when，正文里也没有可用行")
+			} else if hasSecret {
+				report(e.File, "no_when", "缺 when（回退值不展示：该文件命中密钥规则，先处理密钥）")
+			} else {
+				report(e.File, "no_when", fmt.Sprintf("缺 when（当前回退到正文首行：%s）；写「涉及…时/在…之前」这类场景", truncateForReport(e.Doc.When, 40)))
+			}
+		} else if strings.HasPrefix(e.Doc.StoredWhen, "**") || strings.HasPrefix(e.Doc.StoredWhen, "```") ||
+			strings.HasPrefix(e.Doc.StoredWhen, ">") || strings.HasPrefix(e.Doc.StoredWhen, "|") {
+			report(e.File, "when_not_trigger", fmt.Sprintf("when 不像触发条件（以 %q 开头）：写「涉及…时/在…之前」这类场景", truncateForReport(e.Doc.StoredWhen, 12)))
 		}
-		if e.Size > maxMemoryBytes {
-			report(e.File, "oversize", fmt.Sprintf("单文件超过 64KB（当前 %d 字节）", e.Size))
+		switch {
+		case e.Size > hugeMemoryBytes:
+			report(e.File, "oversize", fmt.Sprintf("过大（%s）：cat 一次约占 %s token，考虑拆分或删减", humanBytes(e.Size), approxTokens(e.Size)))
+		case e.Size > warnMemoryBytes:
+			report(e.File, "large", fmt.Sprintf("偏大（%s ≈ %s token）：记忆放结论和指针，长内容放 docs/ 并在记忆里写路径", humanBytes(e.Size), approxTokens(e.Size)))
 		}
 		if reason := badNameReason(e.File, stem); reason != "" {
 			report(e.File, "bad_name", reason)
-		}
-		raw, err := sc.Raw(e.File)
-		if err != nil {
-			return nil, err
 		}
 		if finding, hit := guard.ScanSecrets(string(raw)); hit {
 			report(e.File, "secret", fmt.Sprintf("命中密钥规则 %s（第 %d 行）", finding.Rule, finding.Line))
@@ -118,8 +163,120 @@ func badNameReason(name, stem string) string {
 		return "文件名是 v0.1 的索引保留名，不会被当作记忆"
 	case len([]rune(stem)) > guard.SlugLimit:
 		return fmt.Sprintf("文件名超过 %d 字（当前 %d 字）", guard.SlugLimit, len([]rune(stem)))
-	case guard.Slug(stem) != stem:
-		return "文件名不规范：建议改成 <slug>.md，例如 " + guard.Slug(stem) + ".md"
+	case strings.ContainsAny(stem, " \t"):
+		// 带空格的 id 在命令行里会被拆成多个参数，且 shell 补全/复制粘贴都容易出错。
+		// 只提示，不建议自动改名——文件名就是 ID，改名会断掉别处的引用。
+		return "文件名含空格：不影响读取，但作为 ID 复制粘贴容易出错（无需处理）"
 	}
+
 	return ""
+}
+
+func truncateForReport(s string, n int) string {
+	return store.TruncateRunes(s, n)
+}
+
+func humanBytes(n int) string {
+	if n >= 1024 {
+		return fmt.Sprintf("%.1fKB", float64(n)/1024)
+	}
+	return fmt.Sprintf("%dB", n)
+}
+
+// approxTokens 粗估 cat 这条记忆要花多少 token（中文约 1 字 ≈ 1 token，保守按 1:1 起算）。
+func approxTokens(n int) string {
+	t := n // 保守：不区分中英文，按字节上界
+	if t >= 1000 {
+		return fmt.Sprintf("%.1fk", float64(t)/1000)
+	}
+	return fmt.Sprintf("%d", t)
+}
+
+// crossScopeDuplicates 报告跨作用域同名条目——歧义的制造者，必须能被发现。
+func (c *ctx) crossScopeDuplicates(scopes []*store.Scope) []doctorIssue {
+	type key struct{ id string }
+	seen := make(map[key]map[store.Kind]store.Entry)
+	for _, sc := range scopes {
+		entries, err := sc.List()
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			k := key{strings.ToLower(e.ID())}
+			if seen[k] == nil {
+				seen[k] = make(map[store.Kind]store.Entry, 2)
+			}
+			seen[k][sc.Kind] = e
+		}
+	}
+	var out []doctorIssue
+	for k, byKind := range seen {
+		if len(byKind) < 2 {
+			continue
+		}
+		detail := "跨作用域同名会强制消歧（cat 报歧义，写操作必须指定作用域）"
+		sameContent := true
+		var etags []string
+		for _, kind := range []store.Kind{store.KindProject, store.KindGlobal} {
+			if e, ok := byKind[kind]; ok {
+				etags = append(etags, string(kind)+"/"+k.id+" etag "+e.ETag)
+			}
+		}
+		for i := 1; i < len(etags); i++ {
+			if !strings.HasSuffix(etags[i], strings.SplitN(etags[0], " etag ", 2)[1]) {
+				sameContent = false
+			}
+		}
+		if sameContent && len(etags) > 1 {
+			detail = "两份内容相同（etag 一致），建议删掉一份以免下次写入时歧义"
+		}
+		out = append(out, doctorIssue{
+			Scope:  "all",
+			File:   k.id,
+			Kind:   "cross_scope_dup",
+			Detail: detail + "：" + strings.Join(etags, "；"),
+		})
+	}
+	return out
+}
+
+// orphanProjects 列出 projects/ 下不属于当前仓库的记忆目录。
+// 仓库删除、改名或换 remote 后 id 会变，旧目录会永久孤儿——不自动删，但必须看得见。
+func (c *ctx) orphanProjects(scopes []*store.Scope) []doctorIssue {
+	root := filepath.Join(c.store.Root, "projects")
+	dirents, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	cur := ""
+	for _, sc := range scopes {
+		if sc.Kind == store.KindProject && sc.Repo != nil {
+			cur = sc.Repo.ID
+		}
+	}
+	var out []doctorIssue
+	for _, de := range dirents {
+		if !de.IsDir() || de.Name() == cur {
+			continue
+		}
+		dir := filepath.Join(root, de.Name())
+		entries, _ := os.ReadDir(dir)
+		count := 0
+		var newest int64
+		for _, e := range entries {
+			if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".md") || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			count++
+			if fi, err := e.Info(); err == nil && fi.ModTime().Unix() > newest {
+				newest = fi.ModTime().Unix()
+			}
+		}
+		detail := fmt.Sprintf("不属于当前仓库的记忆目录（%d 条）", count)
+		if cur != "" {
+			detail = fmt.Sprintf("不属于当前仓库 %s 的记忆目录（%d 条）；仓库删除或换 remote 后会变孤儿，确认后可 rm -rf", cur, count)
+		}
+		out = append(out, doctorIssue{Scope: "projects", File: de.Name(), Kind: "orphan_project", Detail: detail})
+	}
+	return out
 }

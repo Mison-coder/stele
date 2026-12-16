@@ -42,7 +42,12 @@ func itemFor(sc *store.Scope, e store.Entry) itemJSON {
 func listLine(e store.Entry) string {
 	line := fmt.Sprintf("%s  %s  %s", e.ID(), ageOf(e.MTime), e.Doc.Title)
 	if e.Doc.When != "" {
-		line += " — " + e.Doc.When
+		when := e.Doc.When
+		// 截断的 when 不加省略号会被当成完整句子。
+		if r := []rune(when); len(r) > store.WhenLimit {
+			when = string(r[:store.WhenLimit]) + "…"
+		}
+		line += " — " + when
 	}
 	return line
 }
@@ -56,6 +61,7 @@ func (c *ctx) runLs(argv []string, footer bool) int {
 		return c.usage("ls 不接受位置参数（收到了 %q）", strings.Join(p.pos, " "))
 	}
 	scopes, err := c.scopesFor(p.str("scope", "all"))
+	c.noteNoProject()
 	if err != nil {
 		if errors.Is(err, errBadScope) {
 			return c.usage("%v", err)
