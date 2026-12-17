@@ -19,7 +19,8 @@ cd "$WORK/repo"
 # 本地未提交的改动在克隆里做一次性快照提交：bump 要求干净树，
 # 而这套测试的价值正是在提交前发现发布流程的问题。
 git add -A
-git commit -qm "snapshot: 测试当前工作树" 
+# 克隆与工作树完全一致时没有东西可提交——这正是本地已提交、树上干净的情况。
+git commit -qm "snapshot: 测试当前工作树" 2>/dev/null || true
 git config user.name "versioning-test"
 git config user.email "versioning-test@example.invalid"
 
@@ -44,10 +45,15 @@ assert_no() { printf '%s' "$1" | grep -qF "$2" && die "断言失败：输出不�
 
 current=$(sed -n 's/^var Version = "\([^"]*\)".*/\1/p' internal/version/version.go)
 
-# ---- 1. 发布克隆里已处于待发布状态的版本（0.4.0）----
-out=$(./scripts/bump.sh --tag-current 2>&1) || die "tag-current 失败: $out"
-./scripts/changelog-audit.sh --quiet || die "发布待发布版本后审计应通过"
-ok "--tag-current：待发布版本落成 tag"
+# ---- 1. 发布克隆里已处于待发布状态的版本 ----
+# 克隆带着源仓库的 tag：源仓库已发布当前版本时跳过这步（状态合法）。
+if git rev-parse -q --verify "refs/tags/v$current" >/dev/null 2>&1; then
+  ok "（当前版本 $current 已发布，跳过 tag-current）"
+else
+  out=$(./scripts/bump.sh --tag-current 2>&1) || die "tag-current 失败: $out"
+  ./scripts/changelog-audit.sh --quiet || die "发布待发布版本后审计应通过"
+  ok "--tag-current：待发布版本落成 tag"
+fi
 
 add_unreleased_note "测试条目：完整发布路径"
 
