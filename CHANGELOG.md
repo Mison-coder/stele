@@ -18,7 +18,9 @@
 - 基准测试：`ls`/`add`/`doctor`/`find` 热路径（`internal/cli/bench_test.go`）。
 - `.golangci.yml`（errcheck/govet/staticcheck/unused/ineffassign/misspell 全绿）、
   `.editorconfig`、Issue/PR 模板、`CONTRIBUTING.md`、`SECURITY.md`、`docs/adr/`（5 篇）。
-- 输出写失败追踪：stdout 写不出去时返回退出码 3，不再「成功但没写出去」。
+- 输出写失败追踪：非 EPIPE 写错误（磁盘满、失效 fd）返回退出码 3，
+  不再「成功但没写出去」。实测确认管道提前关闭（`| head`）走 SIGPIPE、退出码 141，
+  是 Unix 标准行为——退出码 3 不覆盖该场景，文档已写明边界。
 - CI 矩阵（ubuntu/macos/windows）：lint、竞态测试、fuzz、隔离验收、Linux 容器专项、
   六平台交叉编译产物 + SHA256SUMS；`release.yml` 在 tag 上产出草稿 Release。
 
@@ -30,6 +32,11 @@
 - 代码与测试清理：处理了 23 处 lint 发现（空分支、未用函数、错误串标点、无效赋值等）。
 
 ### Fixed
+- 对抗性评审发现（4 处，均已补回归测试）：
+  主档出现两组标记时会静默覆盖第一组里的用户内容——现在拒绝并报计数；
+  只读主档（0400）被 temp+rename 绕过改写——现在拒绝并说明原因；
+  悬空软链会把软链替换成普通文件——现在拒绝；
+  退化主档卸载后多出空行——现在优先按 `.bak-stele` 备份逐字节还原。
 - 孤立主档形态（无二级标题、以标题开头、无尾随换行）下「装完再卸」会多一个换行：
   fuzz 发现后改为内容等价契约（规范文档仍逐字节还原）。
 - `stele rules status` 在软链主档上报告的是解析后的真实路径。

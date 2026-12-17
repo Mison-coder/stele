@@ -26,7 +26,7 @@ func agentsFile() string {
 // runRules 管理共享主档里的 stele 规则段。
 //
 //	stele rules install    插入规则段（幂等）
-//	stele rules uninstall  移除规则段（主档逐字节还原）
+//	stele rules uninstall  移除规则段（有备份且内容未改时逐字节还原）
 //	stele rules status     报告规则段位置与状态，不写任何东西
 //
 // 这条命令就是 install.sh 唯一的规则段实现：没有 python3，没有正则拼接。

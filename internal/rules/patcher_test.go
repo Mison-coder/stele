@@ -261,3 +261,140 @@ func TestPatchRoundTripWithEvolvedBlock(t *testing.T) {
 		t.Fatalf("演进后的块卸载不干净:\n%q", back)
 	}
 }
+
+// 对抗性评审发现：两对标记时静默覆盖用户内容。必须拒绝。
+func TestPatchRejectsDuplicateMarkers(t *testing.T) {
+	doc := "A\n" + StartMarker + "\n用户甲段\n" + EndMarker + "\n中段\n" +
+		StartMarker + "\n用户乙段\n" + EndMarker + "\nD\n"
+	_, _, _, err := Patch(doc, DefaultBlock(), false)
+	if err == nil {
+		t.Fatal("两对标记必须拒绝改写")
+	}
+	if !strings.Contains(err.Error(), "不止一组") {
+		t.Fatalf("错误信息要说清计数: %v", err)
+	}
+	// 卸载同样拒绝。
+	if _, _, _, err := Patch(doc, DefaultBlock(), true); err == nil {
+		t.Fatal("卸载也必须拒绝两对标记")
+	}
+}
+
+// 顺序颠倒（end 在 start 前）也要拒绝。
+func TestPatchRejectsReversedMarkers(t *testing.T) {
+	doc := "A\n" + EndMarker + "\n中间\n" + StartMarker + "\nB\n"
+	if _, _, _, err := Patch(doc, DefaultBlock(), false); err == nil {
+		t.Fatal("标记顺序颠倒必须拒绝")
+	}
+}
+
+// 只读主档必须拒绝改写，且不改文件。
+func TestApplyRefusesReadOnlyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受权限位约束")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Apply(path, DefaultBlock(), false, false)
+	if err == nil {
+		t.Fatal("只读主档应被拒绝")
+	}
+	if !strings.Contains(err.Error(), "只读") {
+		t.Fatalf("错误信息要说清是只读: %v", err)
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != sampleDoc {
+		t.Fatal("只读主档不该被改写")
+	}
+}
+
+// 悬空软链必须报错，不能把软链换成普通文件。
+func TestApplyRefusesDanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "AGENTS.md")
+	if err := os.Symlink(filepath.Join(dir, "missing.md"), link); err != nil {
+		t.Skipf("本机不支持软链: %v", err)
+	}
+	_, err := Apply(link, DefaultBlock(), false, false)
+	if err == nil {
+		t.Fatal("悬空软链应被拒绝")
+	}
+	if !strings.Contains(err.Error(), "悬空软链") {
+		t.Fatalf("错误信息要说清原因: %v", err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("软链本身被改动了")
+	}
+}
+
+// 有备份且内容未被手工改过时，卸载必须逐字节回到备份（含退化文档形态）。
+func TestUninstallRestoresBytesFromBackup(t *testing.T) {
+	for name, doc := range map[string]string{
+		"无尾换行":    "hello",
+		"end后单换行": "# T\n\n## A\n正文\n",
+		"多空行":     "# T\n\n\n\n## A\n\n\n正文\n\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "AGENTS.md")
+			if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Apply(path, DefaultBlock(), true, false); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(path)
+			if string(got) != doc {
+				t.Fatalf("未逐字节还原:\n原: %q\n回: %q", doc, got)
+			}
+		})
+	}
+}
+
+// 备份之外用户手工加的内容不能被备份还原覆盖掉。
+func TestUninstallKeepsUserEdits(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	// 用户在规则段之后手工追加了一行。
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	_, _ = f.WriteString("\n用户手加的行\n")
+	_ = f.Close()
+	if _, err := Apply(path, DefaultBlock(), true, false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if !strings.Contains(string(got), "用户手加的行") {
+		t.Fatal("用户手工加的内容被备份还原覆盖了")
+	}
+}
+
+// Inspect 必须报出重复标记。
+func TestInspectReportsDuplicateMarkers(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	doc := "A\n" + StartMarker + "\nx\n" + EndMarker + "\n" + StartMarker + "\ny\n" + EndMarker + "\n"
+	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Inspect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Present || !st.Corrupt {
+		t.Fatalf("重复标记应报 corrupt 且不算 present: %+v", st)
+	}
+	if !strings.Contains(st.Message, "不止一组") {
+		t.Fatalf("信息要说清是不止一组: %s", st.Message)
+	}
+}

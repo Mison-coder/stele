@@ -6,7 +6,9 @@
 // 三条不变量：
 //
 //  1. 幂等：装两次结果一样，不会出现两段规则。
-//  2. 可逆：卸载后主档逐字节回到安装前的样子。
+//  2. 可逆：卸载时若 .bak-stele 备份仍在、且主档除规则段外没被手工改过，
+//     按备份逐字节还原；备份缺失或内容已被改过，退化为「内容等价」移除，
+//     宁可差一个空行，也不覆盖用户的新内容。
 //  3. 不越界：只动主档里带标记的那一段，其余内容一个字节都不碰。
 package rules
 
@@ -65,13 +67,22 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 		return "", "", false, fmt.Errorf("%w: %s / %s", ErrBadBlock, StartMarker, EndMarker)
 	}
 
-	hasStart := strings.Contains(text, StartMarker)
-	hasEnd := strings.Contains(text, EndMarker)
+	starts := strings.Count(text, StartMarker)
+	ends := strings.Count(text, EndMarker)
 
 	switch {
-	case hasStart && hasEnd:
+	case starts > 1 || ends > 1:
+		// 不止一组标记：分不清哪一段是 stele 的。继续写会覆盖用户内容，
+		// 这里必须停下并说清楚计数，让人手工清理。
+		return "", "", false, fmt.Errorf(
+			"主档里有不止一组规则段标记（start %d 个、end %d 个），拒绝改写；请先手工删除多余的标记", starts, ends)
+
+	case starts == 1 && ends == 1:
 		head, rest := splitOnce(text, StartMarker)
 		_, tail := splitOnce(rest, EndMarker)
+		if strings.Index(text, EndMarker) < strings.Index(text, StartMarker) {
+			return "", "", false, fmt.Errorf("主档里的规则段标记顺序颠倒（end 在 start 之前），请手工检查后重试")
+		}
 		if remove {
 			newText := strings.TrimRight(head, "\n")
 			if strings.TrimSpace(head) != "" {
@@ -89,10 +100,10 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 		}
 		return newText, ActionReplaced, true, nil
 
-	case hasStart != hasEnd:
+	case starts != ends:
 		// 只有一个标记：主档被改坏或被人手删了一半。继续写只会更糟，直接停下。
 		only := StartMarker
-		if !hasStart {
+		if starts == 0 {
 			only = EndMarker
 		}
 		return "", "", false, fmt.Errorf("主档里的规则段标记不完整（只有 %s），请手工检查后重试", only)
@@ -135,17 +146,30 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 
 	// 主档可能是软链（有些 harness 把 AGENTS.md 链到同一份共享文件）。
 	// 临时文件 + rename 会把软链本身替换成普通文件，所以先解析真实目标。
-	target := path
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		target = resolved
+	target, err := resolveTarget(path)
+	if err != nil {
+		return res, err
 	}
 	res.Path = target
 
+	fi, statErr := os.Stat(target)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return res, statErr
+	}
+	exists := statErr == nil
+	if exists && fi.Mode().Perm()&0o200 == 0 {
+		// rename 只看目录权限，文件权限 0400 挡不住它。
+		// 用户把主档设成只读通常是有意的，这里不该绕过。
+		return res, fmt.Errorf("主档 %s 是只读的（%04o），拒绝改写；先 chmod u+w 或手工编辑", target, fi.Mode().Perm())
+	}
+
 	var data []byte
-	if raw, err := os.ReadFile(target); err == nil {
+	if exists {
+		raw, readErr := os.ReadFile(target)
+		if readErr != nil {
+			return res, readErr
+		}
 		data = raw
-	} else if !os.IsNotExist(err) {
-		return res, err
 	}
 
 	newText, action, changed, err := Patch(string(data), block, remove)
@@ -159,6 +183,13 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 	if action == ActionAbsent {
 		res.Message = "规则段状态已符合要求，无需改动"
 		return res, nil
+	}
+	if remove && action == ActionRemoved {
+		backup := target + ".bak-stele"
+		if restored, ok := restoreFromBackup(backup, newText); ok {
+			newText = restored
+			res.Message = "已按安装前备份逐字节还原主档"
+		}
 	}
 	if dryRun {
 		verb := map[Action]string{ActionInserted: "插入规则段到", ActionReplaced: "替换规则段于", ActionRemoved: "移除规则段于"}[action]
@@ -195,9 +226,9 @@ type Status struct {
 // Inspect 读取主档并报告规则段状态，不写任何东西。
 func Inspect(path string) (Status, error) {
 	st := Status{Path: path, Offset: -1}
-	target := path
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		target = resolved
+	target, err := resolveTarget(path)
+	if err != nil {
+		return st, err
 	}
 	st.Path = target
 	data, err := os.ReadFile(target)
@@ -212,10 +243,13 @@ func Inspect(path string) (Status, error) {
 	st.TotalSize = len(data)
 	hasStart := strings.Contains(text, StartMarker)
 	hasEnd := strings.Contains(text, EndMarker)
-	st.Corrupt = hasStart != hasEnd
-	st.Present = hasStart && hasEnd
+	dup := strings.Count(text, StartMarker) > 1 || strings.Count(text, EndMarker) > 1
+	st.Corrupt = hasStart != hasEnd || dup
+	st.Present = hasStart && hasEnd && !dup
 	st.Offset = strings.Index(text, StartMarker)
 	switch {
+	case dup:
+		st.Message = "规则段标记不止一组，主档可能被改坏"
 	case st.Corrupt:
 		st.Message = "规则段标记不完整，主档可能被改坏"
 	case st.Present:
@@ -224,6 +258,58 @@ func Inspect(path string) (Status, error) {
 		st.Message = "主档里没有 stele 规则段"
 	}
 	return st, nil
+}
+
+// resolveTarget 把主档路径解析成真实可写的文件。
+// 悬空软链必须报错：否则读不到内容会被当成空文件，随后 rename 把软链换成普通文件。
+func resolveTarget(path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return path, nil
+		}
+		return "", err
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return path, nil
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("主档是悬空软链 %s: %w", path, err)
+	}
+	return resolved, nil
+}
+
+// restoreFromBackup 在卸载时给出逐字节还原的结果。
+//
+// 只做「归一化后内容一致」这一种判断：说明主档除了规则段之外没被手工改过，
+// 此时直接写回备份字节，连空行差异都不会留下。备份被删或内容被改过就返回 false，
+// 走常规的归一化移除——宁可差一个空行，也不覆盖用户的新内容。
+func restoreFromBackup(backupPath, currentRemoved string) (string, bool) {
+	raw, err := os.ReadFile(backupPath)
+	if err != nil {
+		return "", false
+	}
+	if normalizeBlankLines(string(raw)) != normalizeBlankLines(currentRemoved) {
+		return "", false
+	}
+	return string(raw), true
+}
+
+// normalizeBlankLines 折叠连续空行并去掉首尾空行，只用于比较，不用于写盘。
+func normalizeBlankLines(s string) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	prevBlank := false
+	for _, line := range lines {
+		blank := strings.TrimSpace(line) == ""
+		if blank && prevBlank {
+			continue
+		}
+		prevBlank = blank
+		out = append(out, line)
+	}
+	return strings.Trim(strings.Join(out, "\n"), "\n")
 }
 
 func fileMode(path string) os.FileMode {
