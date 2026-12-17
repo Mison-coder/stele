@@ -182,3 +182,7 @@ stele sync [--remote <url>] [--push] [--message M] [--dry-run]
 `tests/acceptance.sh` 做隔离安装验收：在临时 HOME 里跑 `install.sh`，验证规则段注入位置
 （< 65536 字节）、skill 软链、`omp render-system` 的真实系统提示里同时出现规则与技能、
 卸载后主档逐字节还原，并在前后比对真实 `~/.agents/AGENTS.md` 的哈希确认零改动。
+
+`tests/docker/run.sh` 把上面两套放进 Linux 容器再跑一遍（只读挂载仓库，测试在容器内副本里做）。
+容器补上 macOS/APFS 测不到的语义：`foo.md` 与 `foo.MD` 的 ID 碰撞（case-sensitive 文件系统上真实存在）、
+20 路并发 `add`、同标题并发只成功一个、`flock` 行为、权限 600/700、软链文件跳过、孤儿目录报告。

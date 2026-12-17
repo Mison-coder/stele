@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- `tests/docker/`：Linux 容器验收（`run.sh` 只读挂载仓库，镜像只含工具链）。
+  覆盖 `verify.sh` + `acceptance.sh` + 6 项 Linux 专项（大小写 ID 碰撞、并发 add、
+  同标题竞争、软链、权限、孤儿目录）。
+- 脚本跨平台：哈希命令自动选 `sha256sum` / `shasum -a 256`。
+
 ## [0.3.0] - 2026-12-16
 
 ### Added

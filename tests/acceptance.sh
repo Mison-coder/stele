@@ -5,9 +5,18 @@ set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 REAL_AGENTS="$HOME/.agents/AGENTS.md"
+
+# macOS 是 shasum -a 256，Linux 是 sha256sum；两者都取全 64 位比较。
+sha256() {
+  if command -v sha256sum > /dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
 REAL_HASH=""
 if [ -f "$REAL_AGENTS" ]; then
-  REAL_HASH=$(shasum -a 256 "$REAL_AGENTS" | awk '{print $1}')
+  REAL_HASH=$(sha256 "$REAL_AGENTS")
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-accept.XXXXXX")
@@ -83,7 +92,7 @@ say "卸载还原与真实家目录零改动"
 ( cd "$BUILD" && HOME="$FAKE" ./install.sh --uninstall > /dev/null ) || die "uninstall 失败"
 cmp -s "$FAKE/AGENTS.before.md" "$FAKE/.agents/AGENTS.md" || die "卸载后主档未逐字节还原"
 if [ -n "$REAL_HASH" ]; then
-  NOW=$(shasum -a 256 "$REAL_AGENTS" | awk '{print $1}')
+  NOW=$(sha256 "$REAL_AGENTS")
   [ "$NOW" = "$REAL_HASH" ] || die "真实 AGENTS.md 被改动了"
   printf '  卸载逐字节还原；真实 ~/.agents/AGENTS.md 哈希未变\n'
 else
