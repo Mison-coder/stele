@@ -13,7 +13,7 @@ import (
 )
 
 // Version 是 CLI 版本号。
-const Version = "0.3.0"
+const Version = "0.3.1"
 
 var (
 	stdout io.Writer = os.Stdout

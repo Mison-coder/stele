@@ -4,6 +4,13 @@
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# 先确认 HERE 真的是仓库根：脚本被复制到别处时 dirname 推导会指向 /，
+# 后面 cp -R "$HERE" 就会去复制整个文件系统根。
+[ -f "$HERE/rules/AGENTS.md.block" ] && [ -f "$HERE/install.sh" ] || {
+  printf '找不到仓库根（HERE=%s）；请从仓库内运行本脚本\n' "$HERE" >&2
+  exit 1
+}
+
 REAL_AGENTS="$HOME/.agents/AGENTS.md"
 
 # macOS 是 shasum -a 256，Linux 是 sha256sum；两者都取全 64 位比较。
@@ -29,6 +36,21 @@ if [ -f "$REAL_AGENTS" ]; then
 else
   printf '# 全局约定\n\n## 第一节\n内容\n' > "$FAKE/.agents/AGENTS.md"
 fi
+# 基线必须是「没装过 stele 的主档」。真实机器上可能已经装过，
+# 直接复制会把已有规则段当成安装前状态，卸载后的逐字节比对必然不一致。
+python3 - "$FAKE/.agents/AGENTS.md" <<'PY'
+import re, sys
+path = sys.argv[1]
+data = open(path, encoding='utf-8').read()
+# 连同紧随其后的换行一起去掉，否则会留下一个空行，
+# 安装再卸载后主档就与基线差一个字节。
+data = re.sub(r'<!-- stele:start -->.*?<!-- stele:end -->\n?', '', data, flags=re.S)
+# 剥掉规则段后可能留下两个连续空行（段前一个、段后一个），
+# 而安装的规范形状是段前后各留一个空行。归一后再作基线，
+# 否则安装再卸载会比基线多/少一个字节——那是基线不干净，不是产品的问题。
+data = re.sub(r'\n{3,}', '\n\n', data)
+open(path, 'w', encoding='utf-8').write(data)
+PY
 cp "$FAKE/.agents/AGENTS.md" "$FAKE/AGENTS.before.md"
 
 step=0

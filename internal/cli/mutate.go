@@ -222,7 +222,6 @@ func (c *ctx) allScopes() []*store.Scope {
 // 只有当不存在歧义时，默认值才会生效。
 func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, string, string, int) {
 	wantScope, file := parseRef(raw)
-	id := idOf(file)
 
 	if wantScope != "" && scopeSet && scopeFlag != wantScope && scopeFlag != "project" {
 		return nil, "", "", c.usage("--scope %s 与 id 里的 %s/ 冲突", scopeFlag, wantScope)
@@ -238,45 +237,70 @@ func (c *ctx) writeTarget(raw, scopeFlag string, scopeSet bool) (*store.Scope, s
 		return nil
 	}
 
-	if wantScope != "" && wantScope != "all" {
-		if sc := pick(wantScope); sc != nil {
-			return sc, file, id, 0
+	// 显式作用域也要解析文件名：add 会把标题空格转成下划线落盘，
+	// 用户拿标题原文来改是同一种常见输入。
+	resolveIn := func(sc *store.Scope, name string) string {
+		if _, err := sc.Read(name); err == nil {
+			return name
 		}
-		return nil, "", "", c.fail("id 里的作用域 %s 不可用（当前可用：%s）", wantScope, describeScopes(all))
-	}
-	if scopeSet && scopeFlag != "all" {
-		if sc := pick(scopeFlag); sc != nil {
-			return sc, file, id, 0
+		if slug := guard.Slug(idOf(name)) + ".md"; slug != name {
+			if _, err := sc.Read(slug); err == nil {
+				return slug
+			}
 		}
-		return nil, "", "", c.fail("作用域 %s 不可用（当前可用：%s）", scopeFlag, describeScopes(all))
+		return ""
 	}
 
-	// 自动定位：看这个文件名在哪些作用域里真实存在。
+	if wantScope != "" && wantScope != "all" {
+		sc := pick(wantScope)
+		if sc == nil {
+			return nil, "", "", c.fail("id 里的作用域 %s 不可用（当前可用：%s）", wantScope, describeScopes(all))
+		}
+		got := resolveIn(sc, file)
+		if got == "" {
+			got = file
+		}
+		return sc, got, idOf(got), 0
+	}
+	if scopeSet && scopeFlag != "all" {
+		sc := pick(scopeFlag)
+		if sc == nil {
+			return nil, "", "", c.fail("作用域 %s 不可用（当前可用：%s）", scopeFlag, describeScopes(all))
+		}
+		got := resolveIn(sc, file)
+		if got == "" {
+			got = file
+		}
+		return sc, got, idOf(got), 0
+	}
+
+	// 自动定位：看这个 id 在哪些作用域里真实存在（精确名优先，再试标题 slug）。
 	var hits []found
 	for _, sc := range all {
-		if _, err := sc.Read(file); err == nil {
-			hits = append(hits, found{scope: sc, entry: store.Entry{File: file}})
+		if got := resolveIn(sc, file); got != "" {
+			hits = append(hits, found{scope: sc, entry: store.Entry{File: got}})
 		}
 	}
+	id := idOf(file)
 	switch len(hits) {
 	case 1:
-		return hits[0].scope, file, id, 0
+		file = hits[0].entry.File
+		return hits[0].scope, file, idOf(file), 0
 	case 0:
 		return nil, "", "", c.fail("记忆 %s 不存在（%s 现有：%s）", id, describeScopes(all), listFiles(all))
 	default:
 		fmt.Fprintf(c.errw, "错误: %s 在 %s 里都有，写哪一个必须指定：\n", id, describeScopesOf(hits))
 		for _, h := range hits {
-			entry, _ := h.scope.Read(file)
+			entry, _ := h.scope.Read(h.entry.File)
 			etag := ""
 			if entry != nil {
 				etag = entry.ETag
 			}
-			fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), h.scope.Kind, id, etag)
+			fmt.Fprintf(c.errw, "  stele %s %s/%s --etag %s ...\n", c.currentVerb(), h.scope.Kind, idOf(h.entry.File), etag)
 		}
 		return nil, "", "", 2
 	}
 }
-
 func describeScopesOf(hits []found) string {
 	names := make([]string, 0, len(hits))
 	for _, h := range hits {

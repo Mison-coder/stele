@@ -297,7 +297,7 @@ func TestCatLimitsAndMissingFile(t *testing.T) {
 func TestVersionAndUsageErrors(t *testing.T) {
 	setup(t)
 	code, out, _ := runCLI(t, "", "version")
-	if code != 0 || strings.TrimSpace(out) != "stele v0.3.0" {
+	if code != 0 || strings.TrimSpace(out) != "stele v0.3.1" {
 		t.Fatalf("version 输出 = %q, code=%d", out, code)
 	}
 	if code, _, _ := runCLI(t, "", "nope"); code != 2 {
@@ -529,5 +529,33 @@ func TestDoctorAdvisoryDoesNotFail(t *testing.T) {
 	}
 	if !strings.Contains(out, "提示") {
 		t.Fatalf("应给出提示汇总:\n%s", out)
+	}
+}
+
+// 标题带空格时落盘名是 slug；用标题原文 cat/edit/rm 必须也能命中。
+func TestTitleWithSpacesResolvesToSlugFile(t *testing.T) {
+	setup(t)
+	_, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "带 空格 标题", "--when", "测试", "内容")
+	if errOut != "" {
+		t.Fatal(errOut)
+	}
+
+	code, out, _ := runCLI(t, "", "cat", "--scope", "global", "带 空格 标题", "--json")
+	entries := decodeArray(t, out)
+	if code != 0 || len(entries) != 1 {
+		t.Fatalf("标题原文应能 cat: code=%d out=%s", code, out)
+	}
+	if entries[0]["file"] != "带_空格_标题.md" {
+		t.Fatalf("应解析到 slug 文件，实际 %v", entries[0]["file"])
+	}
+
+	etag := entries[0]["etag"].(string)
+	code, _, errOut = runCLI(t, "", "edit", "--scope", "global", "带 空格 标题", "--etag", etag, "新内容")
+	if code != 0 {
+		t.Fatalf("标题原文应能 edit: %s", errOut)
+	}
+	code, _, errOut = runCLI(t, "", "rm", "--scope", "global", "带 空格 标题", "--etag", etag)
+	if code == 0 {
+		t.Fatal("etag 已过期，rm 应被拒")
 	}
 }

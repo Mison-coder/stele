@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"stele/internal/guard"
 	"stele/internal/store"
 )
 
@@ -124,6 +125,23 @@ type found struct {
 // collectHits 收集某个文件名在所有给定作用域里的命中。不做「取第一个」——
 // 跨作用域同名并存时必须让调用方看见，而不是替它选一条。
 func collectHits(scopes []*store.Scope, name string) ([]found, error) {
+	out, err := collectExact(scopes, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	// add 会把标题里的空格转成下划线落盘，而用户手里拿到的常常是标题原文。
+	// 精确名找不到时再按标题形式试一次，避免「ls 看着有、cat 说没有」。
+	base := strings.TrimSuffix(name, ".md")
+	if slug := guard.Slug(base); slug != base {
+		return collectExact(scopes, slug+".md")
+	}
+	return nil, nil
+}
+
+func collectExact(scopes []*store.Scope, name string) ([]found, error) {
 	var out []found
 	for _, sc := range scopes {
 		entry, err := sc.Read(name)

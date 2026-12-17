@@ -71,3 +71,31 @@ python3 -c "import sys;d=open('$HOME/.agents/AGENTS.md','rb').read();i=d.find(b'
 - dsh 是否支持 MCP、是否支持别的 skill 机制：`dsh --profile dsh-tui --dump-config` 会写 profile 的 `cordis.yml`，在只读环境下报 `EPERM`，因此**没有验证**。设计上不依赖这两点。
 - agy 全部结论来自配置与随包文档，本机没有可执行文件；`agy` 装在别的机器上需要重新验一遍规则文件落点。
 - `autoMemoryDirectory` 在 Claude Code 2.1.335 的确切语义未验证——但 `stele` 不使用它，不影响结论。
+
+## 真机验收记录（2026-12-17）
+
+首次安装到本机后的实测结果，全部可复现：
+
+| 检查项 | 结果 |
+| --- | --- |
+| 变更面 | 只动 4 处：`~/.local/bin/stele`、`~/.agents/skills/stele/`、两条 harness 软链、`~/.agents/AGENTS.md` 插 777 字节规则段 |
+| 主档改动 | 与安装前备份逐行 diff：+12 行 / -0 行，仅规则段本身 |
+| 其它配置文件 | `~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json` 哈希未变 |
+| `~/.claude.json` | 哈希有变，但**与安装无关**：mtime 17:34:24 早于安装时刻 17:36:38，内容无 stele 字样，且有 `.claude.json.tmp.*` 写入文件——是 Claude/Orca 自己的会话状态在写 |
+| 规则段位置 | 偏移 759 字节，远小于 dsh 的 65536 预算；`omp render-system` 里 `<repo-rules>` 与 `<skills>` 同时出现规则段与 `- stele:` 条目 |
+| 端到端 | 会话技能目录即时出现 `stele`；`add`/`ls`/`cat`/`doctor` 全部通过，`doctor` exit 0 |
+
+### 装机后立刻暴露的两个问题
+
+1. **标题带空格时 id 解析不一致**：`add --title "带 空格 标题"` 落盘为
+   `带_空格_标题.md`，而 `ls` 显示的 id 与标题原文不同——照标题 `cat` 会报
+   「记忆不存在」。已修（见 CHANGELOG）。
+2. **`~/.agents/.skill-lock.json` 不是权威清单**：锁里只有 44 个技能，磁盘上有 131 个，
+   说明它是安装台账而非会清理未知目录的清单。手工放 `~/.agents/skills/stele` 与
+   现有 87 个做法一致，不会被技能管理器清掉。
+
+### 卸载可逆性
+
+`install.sh --uninstall` 把主档逐字节还原到安装前状态（验收脚本第 7 步断言）。
+注意基线必须是「未装过规则段且空行规范」的文件：从真实主档剥段后要归一连续空行，
+否则会差一个字节——那是基线不干净，不是产品缺陷。
