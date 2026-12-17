@@ -21,9 +21,11 @@ func WriteFileAtomic(path string, data []byte) error {
 		return err
 	}
 	tmp := f.Name()
+	// 清理路径：出错也只能忽略——真正的原因已经在返回值里了，
+	// 而残留的临时文件由 doctor 的 unfinished_rename 报出来。
 	cleanup := func() {
-		f.Close()
-		os.Remove(tmp)
+		_ = f.Close()
+		_ = os.Remove(tmp)
 	}
 	if err := f.Chmod(0o600); err != nil {
 		cleanup()
@@ -38,11 +40,11 @@ func WriteFileAtomic(path string, data []byte) error {
 		return err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	syncDir(dir)

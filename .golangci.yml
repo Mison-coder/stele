@@ -1,0 +1,38 @@
+# golangci-lint v2 配置。
+#
+# 原则：只开能给这个仓库带来真实约束的检查，不堆 linter 制造噪音。
+# 零第三方依赖是这个项目的卖点，静态检查也尽量只用 Go 官方工具链 + staticcheck 规则。
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+    - misspell
+  settings:
+    errcheck:
+      # 打印到 stdout/stderr 的返回值刻意不在调用点检查：
+      # internal/cli/writer.go 会把第一次写错误记下来，由 run() 转成退出码 3。
+      # 在 60 多个调用点各写一遍 `if err != nil` 只会淹没真正的逻辑。
+      # 文件与网络写入仍然要检查——那些没有这层包装。
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    staticcheck:
+      checks:
+        - all
+
+formatters:
+  enable:
+    - gofmt
+  settings:
+    gofmt:
+      simplify: true

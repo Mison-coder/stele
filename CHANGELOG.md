@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+工程化：把单人脚本式仓库做成有门禁、可复现构建、契约清楚的项目。
+
+### Added
+- `stele rules install|uninstall|status`：规则段管理进二进制（`go:embed`），
+  安装链不再依赖宿主有 python3。幂等、可逆、只动标记段。
+- `stele version --verbose|--json`：输出 commit、构建时间、树状态、Go 版本；
+  版本号单一来源在 `internal/version`，构建时用 `-ldflags -X` 注入。
+- `Makefile`：`make all` / `verify` / `acceptance` / `docker` / `release-check` 等，
+  本地与 CI 跑同一条命令。
+- fuzz 目标：规则段往返与幂等（`internal/rules`）、frontmatter 解析（`internal/store`）、
+  `Slug` 与密钥扫描（`internal/guard`）。
+- 基准测试：`ls`/`add`/`doctor`/`find` 热路径（`internal/cli/bench_test.go`）。
+- `.golangci.yml`（errcheck/govet/staticcheck/unused/ineffassign/misspell 全绿）、
+  `.editorconfig`、Issue/PR 模板、`CONTRIBUTING.md`、`SECURITY.md`、`docs/adr/`（5 篇）。
+- 输出写失败追踪：stdout 写不出去时返回退出码 3，不再「成功但没写出去」。
+- CI 矩阵（ubuntu/macos/windows）：lint、竞态测试、fuzz、隔离验收、Linux 容器专项、
+  六平台交叉编译产物 + SHA256SUMS；`release.yml` 在 tag 上产出草稿 Release。
+
+### Changed
+- 退出码定为对外契约：0 成功 / 1 运行时失败 / 2 用法错误 / 3 输出失败（见 ADR 0005）。
+- 规则段内容的唯一来源移到 `internal/rules/AGENTS.md.block`（原 `rules/AGENTS.md.block`）；
+  回灌了线上主档新增的降级说明行（「环境里没有 stele 就跳过本节」）。
+- 安装脚本 `install.sh` 只负责放二进制、skill 与软链；规则段交给二进制。
+- 代码与测试清理：处理了 23 处 lint 发现（空分支、未用函数、错误串标点、无效赋值等）。
+
+### Fixed
+- 孤立主档形态（无二级标题、以标题开头、无尾随换行）下「装完再卸」会多一个换行：
+  fuzz 发现后改为内容等价契约（规范文档仍逐字节还原）。
+- `stele rules status` 在软链主档上报告的是解析后的真实路径。
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

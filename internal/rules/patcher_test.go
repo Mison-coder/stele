@@ -1,0 +1,263 @@
+package rules
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const sampleDoc = "# 总则\n\n第一段。\n\n## 第二部分\n\n正文。\n"
+
+func TestPatchInsertsBeforeFirstHeading(t *testing.T) {
+	out, action, changed, err := Patch(sampleDoc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionInserted || !changed {
+		t.Fatalf("应报告 inserted，实际 %s changed=%v", action, changed)
+	}
+	i := strings.Index(out, StartMarker)
+	j := strings.Index(out, "## 第二部分")
+	if i < 0 || j < 0 || i > j {
+		t.Fatalf("规则段应插在第一个二级标题之前：marker=%d heading=%d", i, j)
+	}
+	if !strings.Contains(out, "第一段。") {
+		t.Fatal("原有内容被弄丢了")
+	}
+}
+
+func TestPatchIsIdempotent(t *testing.T) {
+	once, _, _, err := Patch(sampleDoc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twice, action, changed, err := Patch(once, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if twice != once {
+		t.Fatal("再插一次内容变了")
+	}
+	if action != ActionAbsent || changed {
+		t.Fatalf("第二次应报告 absent，实际 %s changed=%v", action, changed)
+	}
+	if strings.Count(twice, StartMarker) != 1 {
+		t.Fatal("规则段出现了两次")
+	}
+}
+
+// 最关键的一条：装完再卸，主档必须逐字节回到原样。
+func TestPatchRoundTripIsByteExact(t *testing.T) {
+	installed, _, _, err := Patch(sampleDoc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, action, changed, err := Patch(installed, DefaultBlock(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionRemoved || !changed {
+		t.Fatalf("应报告 removed，实际 %s changed=%v", action, changed)
+	}
+	if back != sampleDoc {
+		t.Fatalf("往返后不逐字节一致:\n--- 期望 ---\n%q\n--- 实际 ---\n%q", sampleDoc, back)
+	}
+}
+
+func TestPatchRemoveWhenAbsent(t *testing.T) {
+	out, action, changed, err := Patch(sampleDoc, DefaultBlock(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionAbsent || changed || out != sampleDoc {
+		t.Fatalf("没有规则段时不该改内容：action=%s changed=%v", action, changed)
+	}
+}
+
+func TestPatchRejectsCorruptMarkers(t *testing.T) {
+	broken := sampleDoc + "\n" + StartMarker + "\n半截\n"
+	_, _, _, err := Patch(broken, DefaultBlock(), false)
+	if err == nil {
+		t.Fatal("只有一个标记时必须报错，不能继续写")
+	}
+	if !strings.Contains(err.Error(), "标记不完整") {
+		t.Fatalf("错误信息要说清原因: %v", err)
+	}
+}
+
+func TestPatchRejectsBlockWithoutMarkers(t *testing.T) {
+	if _, _, _, err := Patch(sampleDoc, "没有标记的块", false); err == nil {
+		t.Fatal("缺标记的块必须被拒")
+	}
+}
+
+func TestPatchEmptyDocument(t *testing.T) {
+	out, action, _, err := Patch("", DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionInserted || !strings.Contains(out, StartMarker) {
+		t.Fatalf("空文档也应能插入: %s", action)
+	}
+}
+
+func TestApplyBackupIsMadeOnceAndRestoreIsExact(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Apply(path, DefaultBlock(), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != ActionInserted {
+		t.Fatalf("应插入，实际 %s", res.Action)
+	}
+	if res.Backup == "" {
+		t.Fatal("应生成备份")
+	}
+	backupData, err := os.ReadFile(res.Backup)
+	if err != nil || string(backupData) != sampleDoc {
+		t.Fatalf("备份内容不对: %v %q", err, backupData)
+	}
+
+	// 再装一次：备份不该被覆盖，文件内容也不该变。
+	before, _ := os.ReadFile(path)
+	if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Fatal("重复安装改动了文件")
+	}
+	backupAgain, _ := os.ReadFile(res.Backup)
+	if string(backupAgain) != sampleDoc {
+		t.Fatal("重复安装覆盖了原始备份")
+	}
+
+	// 卸载：逐字节还原。
+	if _, err := Apply(path, DefaultBlock(), true, false); err != nil {
+		t.Fatal(err)
+	}
+	restored, _ := os.ReadFile(path)
+	if string(restored) != sampleDoc {
+		t.Fatalf("卸载后没有逐字节还原:\n%q", restored)
+	}
+}
+
+func TestApplyKeepsFileMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o640 {
+		t.Fatalf("权限被改成了 %o，主档可能被别的用户读不到", fi.Mode().Perm())
+	}
+}
+
+// 主档是软链时必须写真实目标，不能把软链换成普通文件。
+func TestApplyFollowsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.md")
+	link := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(real, []byte(sampleDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("本机不支持软链: %v", err)
+	}
+	if _, err := Apply(link, DefaultBlock(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("软链被替换成了普通文件")
+	}
+	content, _ := os.ReadFile(real)
+	if !strings.Contains(string(content), StartMarker) {
+		t.Fatal("真实目标没有被写入")
+	}
+}
+
+func TestApplyDryRunDoesNotWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Apply(path, DefaultBlock(), false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Message, "dry-run") {
+		t.Fatalf("dry-run 应说明不写盘: %s", res.Message)
+	}
+	content, _ := os.ReadFile(path)
+	if string(content) != sampleDoc {
+		t.Fatal("dry-run 写动了文件")
+	}
+	if _, err := os.Stat(path + ".bak-stele"); !os.IsNotExist(err) {
+		t.Fatal("dry-run 不该产生备份")
+	}
+}
+
+func TestInspectReportsState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Inspect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Present {
+		t.Fatal("没装时不该报告存在")
+	}
+	if _, err := Apply(path, DefaultBlock(), false, false); err != nil {
+		t.Fatal(err)
+	}
+	st, err = Inspect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Present || st.Offset < 0 {
+		t.Fatalf("装完应能查到规则段: %+v", st)
+	}
+	if st.Offset > 4096 {
+		t.Fatalf("规则段偏移 %d 太靠后，部分 harness 读不到", st.Offset)
+	}
+}
+
+// 规则段内容的演进（例如新增降级说明行）也必须被卸载完整带走。
+func TestPatchRoundTripWithEvolvedBlock(t *testing.T) {
+	block := DefaultBlock()
+	if !strings.Contains(block, "环境里没有") {
+		t.Skip("当前内嵌块没有降级说明行，此用例针对该行")
+	}
+	installed, _, _, err := Patch(sampleDoc, block, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, _, _, err := Patch(installed, block, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back != sampleDoc {
+		t.Fatalf("演进后的块卸载不干净:\n%q", back)
+	}
+}

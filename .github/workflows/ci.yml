@@ -2,18 +2,140 @@ name: ci
 
 on:
   push:
+    branches: [master, main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  verify:
+  lint:
+    name: lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: make fmt-check
+      - name: go vet
+        run: make vet
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 单元测试（含竞态检测）
+        run: go test -race ./...
+      - name: 覆盖率
+        if: runner.os == 'Linux'
+        run: go test -coverprofile=coverage.out ./...
+      - name: 上传覆盖率
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+  fuzz:
+    name: fuzz（短时）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
-      - name: 单元测试与验收
+          go-version-file: go.mod
+          cache: true
+      - name: 种子语料 + 30 秒模糊
         run: |
-          ./verify.sh
-          ./tests/acceptance.sh
-          ./tests/docker/linux-checks.sh
+          go test -run Fuzz ./internal/rules ./internal/store ./internal/guard
+          go test -run '^$' -fuzz FuzzPatchRoundTrip -fuzztime 30s ./internal/rules
+
+  acceptance:
+    name: 隔离安装验收
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: verify.sh
+        run: ./verify.sh
+      - name: acceptance.sh（不触碰真实家目录）
+        run: ./tests/acceptance.sh
+
+  linux-docker:
+    name: Linux 专项（容器）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 容器内验收
+        run: ./tests/docker/run.sh
+
+  build:
+    name: 构建产物
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 交叉编译（darwin/linux/windows × amd64/arm64）
+        run: |
+          set -eu
+          mkdir -p dist
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            out="dist/stele-${os}-${arch}"
+            [ "$os" = "windows" ] && out="$out.exe"
+            echo "构建 $out"
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 \
+              go build -trimpath -ldflags "-s -w \
+                -X stele/internal/version.Version=$(make -s version) \
+                -X stele/internal/version.Commit=${GITHUB_SHA::7} \
+                -X stele/internal/version.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              -o "$out" ./cmd/stele
+          done
+          cd dist && sha256sum stele-* > SHA256SUMS && cat SHA256SUMS
+      - name: 归档产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: stele-binaries
+          path: dist/
+      - name: 确认无 CGO 依赖
+        run: |
+          file dist/stele-linux-amd64
+          ldd dist/stele-linux-amd64 2>&1 | grep -q "not a dynamic executable" \
+            || { echo "产物不是静态链接"; ldd dist/stele-linux-amd64; exit 1; }

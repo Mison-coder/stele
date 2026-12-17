@@ -1,8 +1,6 @@
 package store
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -173,9 +171,4 @@ func TestDirSlug(t *testing.T) {
 			t.Errorf("dirSlug(%q) = %q, want %q", in, got, want)
 		}
 	}
-}
-
-func sha256hex8(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])[:8]
 }

@@ -8,4 +8,5 @@
 - 长期约定、偏好、纠错当场写入：`stele add --title "标题" --when "涉及…时" "正文"`，多行用 `--stdin`；跨项目加 `--scope global`。
 - 改或删先 `stele cat <id>` 拿 etag，再 `stele edit <id> --etag <e> "现行结论"` 或 `stele rm <id> --etag <e>`。
 - 不记代码或 `git log` 能查到的、一次性要求、任何密钥。
+- 环境里没有 `stele`（`stele ls` 报 command not found）就跳过本节，直接按本文件与项目约定干活；本节只在不装它时零成本，不构成前置依赖。
 <!-- stele:end -->

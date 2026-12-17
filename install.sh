@@ -5,6 +5,9 @@
 #   ./install.sh              # 安装
 #   ./install.sh --dry-run    # 只打印将要做的事
 #   ./install.sh --uninstall  # 移除（保留 ~/.stele 里的记忆）
+#
+# 规则段的插入/移除由 stele 自己完成（stele rules install/uninstall）：
+# 没有宿主依赖，规则块随二进制内嵌。
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -14,7 +17,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) echo "未知参数：$arg" >&2; exit 2 ;;
   esac
 done
@@ -31,56 +34,30 @@ run() {
   if [ "$DRY" -eq 1 ]; then say "  [dry-run] $*"; else "$@"; fi
 }
 
-# 用 python3 做带标记的块替换：可重复执行，不会重复插入。
-patch_rules() {
-  python3 - "$RULES" "$HERE/rules/AGENTS.md.block" "$UNINSTALL" "$DRY" <<'PY'
-import sys, pathlib
-target, block, uninstall, dry = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1"
-START, END = "<!-- stele:start -->", "<!-- stele:end -->"
-p = pathlib.Path(target)
-text = p.read_text(encoding="utf-8") if p.exists() else ""
-body = pathlib.Path(block).read_text(encoding="utf-8").rstrip("\n")
-
-if START in text and END in text:
-    head, rest = text.split(START, 1)
-    _, tail = rest.split(END, 1)
-    rebuilt = head.rstrip("\n") + ("\n\n" if uninstall and head.strip() else "") + tail.lstrip("\n") if uninstall else head + body + tail
-elif uninstall:
-    print("  规则段不存在，跳过")
-    sys.exit(0)
-else:
-    lines = text.split("\n")
-    insert_at = 0
-    for i, line in enumerate(lines):
-        if i > 0 and line.startswith("## "):
-            insert_at = i
-            break
-    else:
-        insert_at = len(lines)
-    head = "\n".join(lines[:insert_at]).rstrip("\n")
-    tail = "\n".join(lines[insert_at:])
-    rebuilt = head + "\n\n" + body + "\n\n" + tail.lstrip("\n")
-
-if rebuilt == text:
-    print("  主档内容未变化")
-    sys.exit(0)
-if dry:
-    print("  [dry-run] 将更新", target)
-    sys.exit(0)
-shutil = __import__("shutil")
-b = p.with_suffix(p.suffix + ".bak-stele")
-if p.exists() and not b.exists():
-    shutil.copy2(p, str(b))
-p.write_text(rebuilt, encoding="utf-8")
-print("  已更新", target, "（原文件备份为 AGENTS.md.bak-stele）")
-PY
+# rules_target 选出用来执行规则段操作的二进制：
+# 卸载时机器上通常已经有 ~/.local/bin/stele；全新安装则用刚构建的那个。
+# 都没有就明确失败——绝不能用 python3 或临时正则代替，那正是要消灭的东西。
+rules_target() {
+  if [ -x "$BIN_DIR/stele" ]; then
+    echo "$BIN_DIR/stele"
+    return 0
+  fi
+  if [ -x "$HERE/stele" ]; then
+    echo "$HERE/stele"
+    return 0
+  fi
+  return 1
 }
 
 if [ "$DRY" -eq 1 ]; then say "stele 安装（dry-run）"; else say "stele 安装"; fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
   say "- 移除规则段"
-  patch_rules
+  if RB=$(rules_target); then
+    run "$RB" rules uninstall --agents-file "$RULES"
+  else
+    say "  找不到 stele 二进制，无法移除规则段；可从仓库重新构建后运行 stele rules uninstall"
+  fi
   say "- 移除 skill 软链与目录"
   for d in "$CLAUDE_SKILLS/stele" "$CODEX_SKILLS/stele"; do
     if [ -L "$d" ]; then run rm -f "$d"; fi
@@ -116,11 +93,16 @@ if [ -d "$CLAUDE_SKILLS" ]; then run ln -sfn "$SKILL_DIR" "$CLAUDE_SKILLS/stele"
 if [ -d "$CODEX_SKILLS" ]; then run ln -sfn "$SKILL_DIR" "$CODEX_SKILLS/stele"; fi
 
 say "- 往共享主档插规则段（${RULES}）"
-patch_rules
+RB=$(rules_target) || { echo "找不到 stele 二进制" >&2; exit 1; }
+run "$RB" rules install --agents-file "$RULES"
 
 say ""
 say "完成。验证："
 say "  stele ls; stele doctor"
-say "  grep -c 'stele:start' \"$RULES\"    # 期望 1"
+say "  stele rules status              # 规则段位置与状态"
 say "  omp render-system | grep -A2 '<repo-rules>'   # omp 侧注入确认"
-say "规则段体积约 $(wc -c < "$HERE/rules/AGENTS.md.block" | tr -d " ") 字节，远小于 dsh 的 65536 预算，位置在文件前部。"
+say "规则段体积小（约 0.8KB），远小于 dsh 的 65536 字节预算，位置在文件前部。"
+if [ "$DRY" -eq 0 ]; then
+  say ""
+  "$BIN_DIR/stele" rules status --agents-file "$RULES" | sed 's/^/  /'
+fi

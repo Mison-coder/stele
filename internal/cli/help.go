@@ -30,6 +30,7 @@ func (c *ctx) printHelp() {
   stele find <关键词...> [--scope all] [--limit 8] [--json]
   stele doctor [--scope all] [--json]   # 只读体检；发现问题时文本模式 exit 1
   stele sync [--push] [--remote <url>] [--dry-run] [--json]   # 把 global 记忆同步到私有 git 仓库
+  stele rules install|uninstall|status [--agents-file P]      # 管理全局主档里的规则段
   stele version
 
 作用域:

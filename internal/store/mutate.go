@@ -222,9 +222,9 @@ func (sc *Scope) Edit(req EditRequest) (*Result, error) {
 		_ = os.Rename(trash, path) // 尽力回滚
 		return nil, fmt.Errorf("写入 %s 失败: %w", target, err)
 	}
-	if err := os.Remove(trash); err != nil {
-		// 点文件残留不影响读取，doctor 会发现。
-	}
+	// 删不掉旧文件也不影响正确性：残留的是点文件，读取会跳过，
+	// doctor 的 unfinished_rename 会报出来。这里刻意忽略错误。
+	_ = os.Remove(trash)
 	return &Result{File: target, ETag: ETag([]byte(content)), Renamed: true}, nil
 }
 

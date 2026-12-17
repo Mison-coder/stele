@@ -78,9 +78,6 @@ func (c *ctx) runCat(argv []string) int {
 		}
 	}()
 
-	if len(missing) > 0 && !p.boolean("json") {
-		// 文本模式：输出完已有条目再逐条报缺失（上面 defer 已打印）。
-	}
 	if p.boolean("json") {
 		items := make([]catItem, 0, len(hits))
 		for _, hit := range hits {

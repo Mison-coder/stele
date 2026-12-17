@@ -28,7 +28,8 @@ func acquireLock(dir string) (*fileLock, error) {
 		break
 	}
 	if err != nil {
-		f.Close()
+		// 锁没拿到，关闭临时 fd 只是清理；真正的失败原因是 err。
+		_ = f.Close()
 		return nil, err
 	}
 	return &fileLock{f: f}, nil

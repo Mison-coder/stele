@@ -64,7 +64,7 @@ func ValidateFileName(name string) error {
 	case strings.ContainsAny(name, `/\`):
 		return fmt.Errorf("%w: 文件名不能包含路径分隔符", ErrInvalidName)
 	case name == "." || name == ".." || strings.Contains(name, ".."):
-		return fmt.Errorf("%w: 文件名不能包含 ..", ErrInvalidName)
+		return fmt.Errorf("%w: 文件名不能包含 .. 路径片段", ErrInvalidName)
 	case name != filepath.Base(name):
 		return fmt.Errorf("%w: 文件名必须是单段", ErrInvalidName)
 	case IsReservedName(name):

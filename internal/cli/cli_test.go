@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"stele/internal/version"
 )
 
 func runCLI(t *testing.T, stdin string, args ...string) (int, string, string) {
@@ -51,15 +53,6 @@ func decodeArray(t *testing.T, raw string) []map[string]any {
 	return payload
 }
 
-func decodeObject(t *testing.T, raw string) map[string]any {
-	t.Helper()
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		t.Fatalf("JSON 对象解析失败: %v\n%s", err, raw)
-	}
-	return payload
-}
-
 // add → ls → cat → edit → rm 的完整往返。
 func TestAddCatEditRemoveRoundTrip(t *testing.T) {
 	setup(t)
@@ -89,7 +82,7 @@ func TestAddCatEditRemoveRoundTrip(t *testing.T) {
 		t.Fatalf("cat 应给出正文与 etag:\n%s", out)
 	}
 
-	code, out, _ = runCLI(t, "", "cat", "--scope", "global", "发版审批", "--json")
+	_, out, _ = runCLI(t, "", "cat", "--scope", "global", "发版审批", "--json")
 	entries := decodeArray(t, out)
 	if len(entries) != 1 {
 		t.Fatalf("cat --json 应返回一条: %s", out)
@@ -223,11 +216,11 @@ func TestProjectScopeRequiresRepo(t *testing.T) {
 // 仓库内 project 作用域可用，目录名形如 <slug>-<10 位 hash>。
 func TestProjectScopeInRepo(t *testing.T) {
 	setupRepo(t)
-	code, out, errOut := runCLI(t, "", "add", "--title", "项目约定", "--when", "改接口前", "对齐 JSON 字段。")
+	code, _, errOut := runCLI(t, "", "add", "--title", "项目约定", "--when", "改接口前", "对齐 JSON 字段。")
 	if code != 0 {
 		t.Fatalf("仓库内 add 失败: %s", errOut)
 	}
-	_, out, _ = runCLI(t, "", "ls", "--json")
+	_, out, _ := runCLI(t, "", "ls", "--json")
 	payload := decodeArray(t, out)
 	if len(payload) != 1 {
 		t.Fatalf("ls --json 应返回一个作用域: %s", out)
@@ -297,7 +290,7 @@ func TestCatLimitsAndMissingFile(t *testing.T) {
 func TestVersionAndUsageErrors(t *testing.T) {
 	setup(t)
 	code, out, _ := runCLI(t, "", "version")
-	if code != 0 || strings.TrimSpace(out) != "stele v0.3.1" {
+	if code != 0 || strings.TrimSpace(out) != version.Get().String() {
 		t.Fatalf("version 输出 = %q, code=%d", out, code)
 	}
 	if code, _, _ := runCLI(t, "", "nope"); code != 2 {
@@ -554,7 +547,7 @@ func TestTitleWithSpacesResolvesToSlugFile(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("标题原文应能 edit: %s", errOut)
 	}
-	code, _, errOut = runCLI(t, "", "rm", "--scope", "global", "带 空格 标题", "--etag", etag)
+	code, _, _ = runCLI(t, "", "rm", "--scope", "global", "带 空格 标题", "--etag", etag)
 	if code == 0 {
 		t.Fatal("etag 已过期，rm 应被拒")
 	}

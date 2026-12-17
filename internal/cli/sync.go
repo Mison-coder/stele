@@ -111,9 +111,7 @@ func (c *ctx) runSync(argv []string) int {
 	}
 	// 显式列出要提交的文件：与扫描清单严格一致，未扫描的内容进不了提交。
 	args := []string{"add", "--"}
-	for _, f := range files {
-		args = append(args, f)
-	}
+	args = append(args, files...)
 	args = append(args, ".gitignore")
 	if _, err := git(dir, args...); err != nil {
 		return c.fail("git add 失败: %v", err)
