@@ -35,7 +35,7 @@ LDFLAGS := -s -w \
 GOFLAGS := -trimpath
 
 .DEFAULT_GOAL := build
-.PHONY: all check ci build install test race cover lint fmt fmt-check vet fuzz fuzz-real bench verify acceptance docker release-check clean help
+.PHONY: all check ci build install test race cover lint fmt fmt-check vet fuzz fuzz-real bench verify acceptance versioning docker bump changelog-audit release-check clean help
 
 ## all: 质量门禁全集（不含验收与容器检查）
 all: fmt-check vet test race cover lint build
@@ -46,7 +46,7 @@ all: fmt-check vet test race cover lint build
 check: all
 
 ## ci: CI 跑的那条（ci.yml 的每个 job 与这里一一对应）
-ci: check verify acceptance docker
+ci: check verify acceptance versioning docker
 
 ## fuzz-real: 真正跑模糊测试（-fuzz 一次只能指定一个目标，所以逐包逐目标跑）
 fuzz-real:
@@ -124,6 +124,25 @@ acceptance:
 docker:
 	./tests/docker/run.sh
 
+## bump: 切版本：make bump BUMP=PATCH|MINOR|MAJOR [TAG=1]
+bump:
+	@if [ -z "$(BUMP)" ]; then \
+		echo "用法: make bump BUMP=PATCH|MINOR|MAJOR [TAG=1]" >&2; exit 2; \
+	fi
+	@scripts/bump.sh $(BUMP) $(if $(TAG),--tag,)
+
+## release-tag: 发布已切版待发布的当前版本（打 annotated tag，不切版本）
+release-tag:
+	@scripts/bump.sh --tag-current
+
+## changelog-audit: 版本号 / CHANGELOG / tag 三方一致性审计
+changelog-audit:
+	@scripts/changelog-audit.sh
+
+## versioning: 版本体系端到端测试（临时克隆里真跑 bump.sh）
+versioning:
+	@./tests/versioning.sh
+
 ## release-check: 发版前检查：tag、版本号、CHANGELOG 是否一致
 release-check:
 	@echo "版本: $(VERSION)  commit: $(COMMIT)"
@@ -132,6 +151,7 @@ release-check:
 	@if [ -n "$(VERSION_TAG)" ]; then \
 		[ "$(VERSION_TAG)" = "v$(VERSION)" ] || { echo "tag $(VERSION_TAG) 与代码版本 v$(VERSION) 不一致"; exit 1; }; \
 	fi
+	@scripts/changelog-audit.sh --quiet || { echo "changelog-audit 未通过（见上方输出）"; exit 1; }
 	@echo "发版检查通过"
 
 ## clean: 清理构建产物

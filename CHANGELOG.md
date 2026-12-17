@@ -23,6 +23,11 @@
   是 Unix 标准行为——退出码 3 不覆盖该场景，文档已写明边界。
 - CI 矩阵（ubuntu/macos/windows）：lint、竞态测试、fuzz、隔离验收、Linux 容器专项、
   六平台交叉编译产物 + SHA256SUMS；`release.yml` 在 tag 上产出草稿 Release。
+- 版本号与 CHANGELOG 体系（ADR 0006）：`scripts/bump.sh`（切版一条命令，
+  七类前置校验，禁止堆叠未发布版本与空 Unreleased）、`scripts/changelog-audit.sh`
+  （版本号 / CHANGELOG / tag 三方一致性状态机）、`scripts/release-notes.sh`
+  （Release 正文与 CHANGELOG 段同源）；`make bump / release-tag / changelog-audit / versioning`；
+  端到端测试 `tests/versioning.sh` 在临时克隆真跑完整与拒绝路径，进 CI。
 
 ### Changed
 - 正确性评审收口：`make check` 此前没有规则定义（GNU make 打印 Nothing to be done

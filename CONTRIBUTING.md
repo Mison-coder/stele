@@ -24,8 +24,19 @@ make release-check VERSION_TAG=v0.4.0   # 发版前一致性检查
 注意两点：CI 不跑 Windows 的测试矩阵——文件权限断言与 flock（Windows 上是无操作）都没适配，
 Windows 只做编译冒烟；fuzz 目标用 `make fuzz-real` 真跑（`-fuzz` 一次只能指定一个目标，所以逐个跑）。
 
-tag 约定：`vMAJOR.MINOR.PATCH` 三段式（`v0.4.0`），与 `internal/version` 和 CHANGELOG 对得上；
-`make release-check VERSION_TAG=v0.4.0` 在发版前校验三者一致。
+## 发布流程
+
+```sh
+# 1. 在 CHANGELOG 的 [Unreleased] 里写清这版改了什么（空段无法切版）
+# 2. 切版：改版本号 + Unreleased 落成 [X.Y.Z] - 日期 + 校验三方一致
+make bump BUMP=PATCH TAG=1        # 或 scripts/bump.sh PATCH --tag
+# 3. 推送（--follow-tags 带上 annotated tag，触发 release 工作流出产物）
+git push origin master --follow-tags
+```
+
+`make changelog-audit` 随时审计版本号 / CHANGELOG / tag 三方一致性；
+已切版但忘了打 tag 时用 `make release-tag` 补发（不切新版本）。
+详细约定见 ADR 0006。
 
 ## 这个项目的红线
 
