@@ -13,7 +13,7 @@ import (
 )
 
 // Version 是 CLI 版本号。
-const Version = "0.2.1"
+const Version = "0.3.0"
 
 var (
 	stdout io.Writer = os.Stdout
@@ -84,6 +84,8 @@ func (c *ctx) dispatch(argv []string) int {
 		return c.runFind(rest)
 	case "doctor":
 		return c.runDoctor(rest)
+	case "sync":
+		return c.runSync(rest)
 	case "write":
 		return c.usage("write 已拆成两个动词：新建用 stele add，更新用 stele edit")
 	default:

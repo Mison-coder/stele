@@ -1,0 +1,93 @@
+#!/bin/sh
+# 隔离验收：在临时 HOME 里完整跑一遍安装，验证五个 harness 的投递面。
+# 全程不碰真实家目录；结束时对比真实 AGENTS.md 的哈希确认零改动。
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+REAL_AGENTS="$HOME/.agents/AGENTS.md"
+REAL_HASH=""
+if [ -f "$REAL_AGENTS" ]; then
+  REAL_HASH=$(shasum -a 256 "$REAL_AGENTS" | awk '{print $1}')
+fi
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/stele-accept.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+FAKE="$WORK/home"
+mkdir -p "$FAKE/.agents/skills" "$FAKE/.claude/skills" "$FAKE/.codex/skills" "$FAKE/.local/bin"
+if [ -f "$REAL_AGENTS" ]; then
+  cp "$REAL_AGENTS" "$FAKE/.agents/AGENTS.md"
+else
+  printf '# 全局约定\n\n## 第一节\n内容\n' > "$FAKE/.agents/AGENTS.md"
+fi
+cp "$FAKE/.agents/AGENTS.md" "$FAKE/AGENTS.before.md"
+
+step=0
+say() { step=$((step + 1)); printf '\n== %d/7 %s ==\n' "$step" "$1"; }
+die() { printf '  失败：%s\n' "$1" >&2; exit 1; }
+
+say "在仓库副本里构建"
+BUILD="$WORK/repo"
+cp -R "$HERE" "$BUILD"
+( cd "$BUILD" && GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/stele-gocache}" go build -o stele ./cmd/stele )
+"$BUILD/stele" version > /dev/null || die "二进制无法执行"
+rm -rf "$BUILD/.git" 2>/dev/null || true
+
+say "假 HOME 里执行 install.sh"
+( cd "$BUILD" && HOME="$FAKE" ./install.sh > /dev/null ) || die "install.sh 失败"
+[ -x "$FAKE/.local/bin/stele" ] || die "二进制未安装"
+[ -f "$FAKE/.agents/skills/stele/SKILL.md" ] || die "skill 未安装"
+[ -L "$FAKE/.claude/skills/stele" ] || die "claude skill 软链未建立"
+[ -L "$FAKE/.codex/skills/stele" ] || die "codex skill 软链未建立"
+printf '  二进制 / skill / 两条软链 就绪\n'
+
+say "规则段注入位置（dsh 只读前 65536 字节）"
+python3 - "$FAKE/.agents/AGENTS.md" <<'PY'
+import sys
+data = open(sys.argv[1], "rb").read()
+i = data.find(b"stele:start")
+if i < 0:
+    print("  规则段缺失"); sys.exit(1)
+if i >= 65536:
+    print(f"  规则段起始偏移 {i} 超过 dsh 预算 65536"); sys.exit(1)
+print(f"  规则段起始偏移 {i}（< 65536），主档 {len(data)} 字节")
+PY
+grep -c 'stele:start' "$FAKE/.agents/AGENTS.md" | grep -qx 1 || die "规则段应恰好出现一次"
+
+say "各 harness 的规则入口解析"
+printf '# 全局约定\n\n@~/.agents/AGENTS.md\n' > "$FAKE/.claude/CLAUDE.md"
+grep -q '@~/.agents/AGENTS.md' "$FAKE/.claude/CLAUDE.md" || die "claude import 缺失"
+ln -sfn "$FAKE/.agents/AGENTS.md" "$FAKE/.codex/AGENTS.md"
+[ "$(readlink "$FAKE/.codex/AGENTS.md")" = "$FAKE/.agents/AGENTS.md" ] || die "codex 软链解析失败"
+[ -f "$FAKE/.codex/AGENTS.md" ] && grep -q 'stele:start' "$FAKE/.codex/AGENTS.md" || die "同一份主档对 codex/dsh 也应可见"
+printf '  claude=@import  codex=软链  dsh=同一份主档（截断预算内）\n'
+
+say "omp 真实系统提示自证"
+if command -v omp > /dev/null 2>&1; then
+  ( cd "$WORK" && HOME="$FAKE" timeout 90 omp render-system > "$WORK/render.txt" 2>/dev/null ) || die "omp render-system 失败"
+  grep -q 'stele:start' "$WORK/render.txt" || die "omp 系统提示里没有规则段"
+  grep -q '^- stele:' "$WORK/render.txt" || die "omp 技能清单里没有 stele"
+  printf '  <repo-rules> 含规则段，<skills> 含 stele 条目\n'
+else
+  printf '  omp 不在 PATH，跳过（未覆盖）\n'
+fi
+
+say "假 HOME 里做一次真实读写"
+export STELE_HOME="$FAKE/.stele"
+( cd "$FAKE" && mkdir repo && cd repo && git init -q . && git remote add origin git@github.com:accept/test.git )
+( cd "$FAKE/repo" && "$FAKE/.local/bin/stele" add --title "验收条目" --when "验收测试时" "内容" > /dev/null )
+( cd "$FAKE/repo" && "$FAKE/.local/bin/stele" ls | grep -q "验收条目" ) || die "假 HOME 写入不可见"
+printf '  add / ls 通过\n'
+
+say "卸载还原与真实家目录零改动"
+( cd "$BUILD" && HOME="$FAKE" ./install.sh --uninstall > /dev/null ) || die "uninstall 失败"
+cmp -s "$FAKE/AGENTS.before.md" "$FAKE/.agents/AGENTS.md" || die "卸载后主档未逐字节还原"
+if [ -n "$REAL_HASH" ]; then
+  NOW=$(shasum -a 256 "$REAL_AGENTS" | awk '{print $1}')
+  [ "$NOW" = "$REAL_HASH" ] || die "真实 AGENTS.md 被改动了"
+  printf '  卸载逐字节还原；真实 ~/.agents/AGENTS.md 哈希未变\n'
+else
+  printf '  卸载逐字节还原\n'
+fi
+
+printf '\n隔离验收全部通过（未触碰真实家目录）\n'

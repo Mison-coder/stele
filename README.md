@@ -56,7 +56,8 @@ stele ls
 | `stele edit <id> --etag E` | 更新正文／`--title`／`--when`，只给什么就改什么；唯一作用域时自动定位 |
 | `stele rm <id> --etag E` | 删除 |
 | `stele find <词>` | 检索（中文二元切分 + 英文标识符拆分） |
-| `stele doctor` | 只读体检：缺标题、缺 when、超 64KB、文件名不规范、命中密钥 |
+| `stele doctor` | 只读体检：缺标题、缺 when、超 32KB、文件名不规范、命中密钥、跨作用域同名、孤儿目录；发现问题 exit 1 |
+| `stele sync` | 把 global 记忆提交到私有 git 仓库（`--push` 才推，提交前扫密钥） |
 
 `ls` 打印的 id 可以直接拿去 `cat`/`edit`/`rm`，带不带 `.md` 都认。
 id 还可以带作用域前缀：`stele cat global/foo`。project 和 global 出现同名条目时，

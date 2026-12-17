@@ -297,7 +297,7 @@ func TestCatLimitsAndMissingFile(t *testing.T) {
 func TestVersionAndUsageErrors(t *testing.T) {
 	setup(t)
 	code, out, _ := runCLI(t, "", "version")
-	if code != 0 || strings.TrimSpace(out) != "stele v0.2.1" {
+	if code != 0 || strings.TrimSpace(out) != "stele v0.3.0" {
 		t.Fatalf("version 输出 = %q, code=%d", out, code)
 	}
 	if code, _, _ := runCLI(t, "", "nope"); code != 2 {
