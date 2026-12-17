@@ -20,7 +20,12 @@ make docker       # Linux 容器里的专项检查（大小写碰撞、并行写
 make release-check VERSION_TAG=v0.4.0   # 发版前一致性检查
 ```
 
-`make ci` 是 CI 跑的那条。本地与 CI 用同一套命令，避免「本地过了 CI 挂」。
+`make ci` 与 `.github/workflows/ci.yml` 的 job 一一对应（lint/test/fuzz/验收/容器/构建产物）。
+注意两点：CI 不跑 Windows 的测试矩阵——文件权限断言与 flock（Windows 上是无操作）都没适配，
+Windows 只做编译冒烟；fuzz 目标用 `make fuzz-real` 真跑（`-fuzz` 一次只能指定一个目标，所以逐个跑）。
+
+tag 约定：`vMAJOR.MINOR.PATCH` 三段式（`v0.4.0`），与 `internal/version` 和 CHANGELOG 对得上；
+`make release-check VERSION_TAG=v0.4.0` 在发版前校验三者一致。
 
 ## 这个项目的红线
 

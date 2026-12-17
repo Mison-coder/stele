@@ -33,7 +33,7 @@ func FuzzPatchRoundTrip(f *testing.F) {
 		// 逐字节一致只对规范文档（标题前有空行、以单个换行结尾）成立；
 		// 退化文档（无二级标题、标题在首行、无尾随换行）允许空白行差异，
 		// 因为插入时添加的分隔空行在移除后无法与原有空行区分。
-		if norm(back) != norm(doc) {
+		if contentShape(back) != contentShape(doc) {
 			t.Fatalf("往返后内容不等价:\n原: %q\n回: %q", doc, back)
 		}
 	})
@@ -61,19 +61,51 @@ func FuzzPatchIdempotent(f *testing.F) {
 	})
 }
 
-// norm 归一空白差异：连续空行折叠为一个，去首尾空行。
-// 规则段只承诺「内容等价」，空白差异不算丢内容。
-func norm(s string) string {
-	var b strings.Builder
-	prevBlank := false
+// 恰好一组标记的文档走 replace/remove 路径，同样要满足循环不变量：
+// remove → insert → remove 与一次 remove 结果一致。
+func FuzzPatchReplacePath(f *testing.F) {
+	f.Add("pre\n\n" + StartMarker + "\n旧段\n" + EndMarker + "\n\npost\n")
+	f.Add(StartMarker + "\n只段\n" + EndMarker)
+	f.Fuzz(func(t *testing.T, doc string) {
+		starts := strings.Count(doc, StartMarker)
+		ends := strings.Count(doc, EndMarker)
+		if starts != 1 || ends != 1 {
+			return // 多组或残缺标记由单元测试覆盖（拒绝路径）
+		}
+		if strings.Index(doc, EndMarker) < strings.Index(doc, StartMarker) {
+			return
+		}
+		r1, _, _, err := Patch(doc, DefaultBlock(), true)
+		if err != nil {
+			t.Fatalf("单组标记的移除不应失败: %v", err)
+		}
+		r2, _, _, err := Patch(r1, DefaultBlock(), false)
+		if err != nil {
+			t.Fatalf("移除后再插入不应失败: %v", err)
+		}
+		r3, _, _, err := Patch(r2, DefaultBlock(), true)
+		if err != nil {
+			t.Fatalf("二次移除不应失败: %v", err)
+		}
+		// 与 RoundTrip 同理：纯函数层只承诺内容等价（插入点的尾随换行
+		// 无法在移除时复原），逐字节还原由 .bak-stele 在文件层保证。
+		if contentShape(r3) != contentShape(r1) {
+			t.Fatalf("replace 路径破坏了循环不变量:\n一次: %q\n两次: %q", r1, r3)
+		}
+	})
+}
+
+// contentShape 是 fuzz 的 oracle：只保留非空行（右裁空白）。
+// 契约允许空白差异（见 ADR 0004），纯函数层无法复原插入点两侧的空白归属；
+// 文件级的逐字节还原由 .bak-stele 备份保证，由单独的单元测试覆盖。
+func contentShape(s string) string {
+	var kept []string
 	for _, line := range strings.Split(s, "\n") {
-		blank := strings.TrimSpace(line) == ""
-		if blank && prevBlank {
+		line = strings.TrimRight(line, " \t\v\f\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		prevBlank = blank
-		b.WriteString(line)
-		b.WriteString("\n")
+		kept = append(kept, line)
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return strings.Join(kept, "\n")
 }

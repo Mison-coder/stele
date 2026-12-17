@@ -25,6 +25,21 @@
   六平台交叉编译产物 + SHA256SUMS；`release.yml` 在 tag 上产出草稿 Release。
 
 ### Changed
+- 正确性评审收口：`make check` 此前没有规则定义（GNU make 打印 Nothing to be done
+  还返回 0，门禁被静默跳过）——已显式定义；`make ci` 与 ci.yml 各 job 对应；
+  fuzz 目标此前用 `-run Fuzz` 只跑种子语料、从不真模糊且漏掉 internal/rules——
+  改为 `make fuzz-real` 逐目标真跑；Windows 移出测试矩阵（权限语义与 flock 未适配），
+  改为编译冒烟；`release.yml` 去掉必然失败的 workflow_dispatch；
+  构建时间戳支持 SOURCE_DATE_EPOCH 实现可复现构建；
+  `--agents-file ""`（空值）不再静默回退到真实主档；
+  `install.sh --dry-run` 在全新 checkout 上不再因缺二进制而失败；
+  规则段插入位置：无二级标题的文档插到第一个段落之后，而不是文件末尾；
+  备份位置不是普通文件时拒绝改写。
+- fuzz 真跑后修的四处（此前 `make fuzz` 只跑种子语料，等于没 fuzz）：
+  无 H2 文档用 split/join 重建会在插入点边界丢换行——改用原始字节偏移；
+  文档以空白行开头时前导换行被丢弃——插入与移除都保留；
+  尾段只剩垂直空白（\v/\f）时被粘到正文上——保留原始换行结构；
+  规则段在文件末尾时凭空多出换行——尾段为空不再补分隔空行。
 - 退出码定为对外契约：0 成功 / 1 运行时失败 / 2 用法错误 / 3 输出失败（见 ADR 0005）。
 - 规则段内容的唯一来源移到 `internal/rules/AGENTS.md.block`（原 `rules/AGENTS.md.block`）；
   回灌了线上主档新增的降级说明行（「环境里没有 stele 就跳过本节」）。

@@ -52,7 +52,7 @@ stele ls
 2. `SKILL.md` 放到 `~/.agents/skills/stele/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
 3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- stele:start -->` 标记，可重复执行）
 
-它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 逐字节还原规则段。
+它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 还原规则段：有备份且主档未被手工改过时逐字节还原，否则内容等价移除。标记不完整、不止一组、顺序颠倒、主档只读、悬空软链这五种情况一律拒绝改写。
 
 ## 用法
 

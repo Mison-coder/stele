@@ -14,9 +14,20 @@ VERSION_PKG := stele/internal/version
 GOCACHE ?= $(or $(TMPDIR),/tmp)/stele-gocache
 export GOCACHE
 
+# 版本号单一来源是 internal/version/version.go；提取失败要立刻报错，
+# 不能让 make 静默产出 version=unknown 的二进制。
 VERSION := $(shell sed -n 's/^var Version = "\([^"]*\)".*/\1/p' internal/version/version.go)
+ifeq ($(strip $(VERSION)),)
+$(error 无法从 internal/version/version.go 提取版本号；检查 var Version 那一行的格式)
+endif
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+# 构建时间戳默认取当前时间。要可复现构建就设 SOURCE_DATE_EPOCH（Unix 秒），
+# 同一 commit + 同一 SOURCE_DATE_EPOCH 的两次构建产物逐字节一致。
+ifneq ($(strip $(SOURCE_DATE_EPOCH)),)
+DATE := $(shell date -u -r $(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ)
+else
 DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+endif
 LDFLAGS := -s -w \
 	-X $(VERSION_PKG).Version=$(VERSION) \
 	-X $(VERSION_PKG).Commit=$(COMMIT) \
@@ -24,13 +35,27 @@ LDFLAGS := -s -w \
 GOFLAGS := -trimpath
 
 .DEFAULT_GOAL := build
-.PHONY: all check ci build install test race cover lint fmt fmt-check vet fuzz bench verify acceptance docker release-check clean help
+.PHONY: all check ci build install test race cover lint fmt fmt-check vet fuzz fuzz-real bench verify acceptance docker release-check clean help
 
 ## all: 质量门禁全集（不含验收与容器检查）
 all: fmt-check vet test race cover lint build
 
-## ci: CI 跑的那条
+## check: all 的别名。历史上有过「声明了 check 却没定义规则」的事故——
+## GNU make 对这种目标打印 Nothing to be done 还返回 0，门禁被静默跳过。
+## 这里显式定义，并对缺规则做不了守卫，只能靠这一行注释提醒后来人。
+check: all
+
+## ci: CI 跑的那条（ci.yml 的每个 job 与这里一一对应）
 ci: check verify acceptance docker
+
+## fuzz-real: 真正跑模糊测试（-fuzz 一次只能指定一个目标，所以逐包逐目标跑）
+fuzz-real:
+	$(GO) test -run '^$$' -fuzz FuzzPatchRoundTrip -fuzztime 30s ./internal/rules
+	$(GO) test -run '^$$' -fuzz FuzzPatchIdempotent -fuzztime 20s ./internal/rules
+	$(GO) test -run '^$$' -fuzz FuzzPatchReplacePath -fuzztime 20s ./internal/rules
+	$(GO) test -run '^$$' -fuzz FuzzFrontmatter -fuzztime 20s ./internal/store
+	$(GO) test -run '^$$' -fuzz FuzzSlug -fuzztime 20s ./internal/guard
+	$(GO) test -run '^$$' -fuzz FuzzScanSecrets -fuzztime 20s ./internal/guard
 
 ## version: 打印当前版本号（CI 与发版脚本用）
 version:
@@ -79,9 +104,9 @@ fmt-check:
 vet:
 	$(GO) vet ./...
 
-## fuzz: 模糊测试（用种子语料跑，不做长时间 fuzzing）
+## fuzz: 模糊测试目标作为普通测试跑一遍（种子语料冒烟，快）
 fuzz:
-	$(GO) test -run Fuzz -fuzztime 30s ./internal/store ./internal/guard ./internal/cli
+	$(GO) test -run Fuzz ./internal/rules ./internal/store ./internal/guard
 
 ## bench: 基准测试
 bench:

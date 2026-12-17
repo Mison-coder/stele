@@ -398,3 +398,52 @@ func TestInspectReportsDuplicateMarkers(t *testing.T) {
 		t.Fatalf("信息要说清是不止一组: %s", st.Message)
 	}
 }
+
+// 没有 H2 的文档也要插在文档前部（第一个段落之后）——
+// 追加到末尾会落进部分 harness 的截断区之外。
+func TestPatchInsertsAfterFirstParagraphWhenNoH2(t *testing.T) {
+	doc := "# 标题\n\n正文一段，很长很长的正文。\n"
+	out, action, changed, err := Patch(doc, DefaultBlock(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action != ActionInserted || !changed {
+		t.Fatalf("应报告 inserted: %s changed=%v", action, changed)
+	}
+	i := strings.Index(out, StartMarker)
+	j := strings.Index(out, "正文一段")
+	if i < 0 || j < 0 || i > j {
+		t.Fatalf("规则段应插在正文之前：marker=%d 正文=%d", i, j)
+	}
+	if !strings.HasPrefix(out, "# 标题") {
+		t.Fatal("文档标题被挪动了")
+	}
+}
+
+// 备份检查出错（权限等）必须中止，不能静默继续覆盖主档。
+func TestApplyRefusesWhenBackupUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受权限位约束")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "AGENTS.md")
+	if err := os.WriteFile(path, []byte(sampleDoc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 备份位置被一个目录占住：既不是普通文件，也没法写备份。
+	backup := path + ".bak-stele"
+	if err := os.Mkdir(backup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Apply(path, DefaultBlock(), false, false)
+	if err == nil {
+		t.Fatal("备份不是普通文件时应拒绝改写")
+	}
+	if !strings.Contains(err.Error(), "不是普通文件") {
+		t.Fatalf("错误信息要说清原因: %v", err)
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != sampleDoc {
+		t.Fatal("主档不该被改写")
+	}
+}

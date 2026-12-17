@@ -57,9 +57,6 @@ func Get() Info {
 					if !info.Dirty {
 						info.Dirty = s.Value == "true"
 					}
-				case "-trimpath":
-					// trimpath 打开时 VCS 信息会被剥掉，这里只是留个线索。
-					_ = s
 				}
 			}
 		}

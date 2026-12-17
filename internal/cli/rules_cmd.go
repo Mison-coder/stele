@@ -43,20 +43,26 @@ func (c *ctx) runRules(argv []string) int {
 	if len(p.pos) > 0 {
 		return c.usage("rules 不接受位置参数")
 	}
+	// 显式传了 --agents-file 但值是空的（脚本里 `--agents-file "$VAR"` 且 VAR 为空
+	// 是常见写法）绝不能静默回退到真实主档——调用方以为写去了别处。
+	if p.has("agents-file") && strings.TrimSpace(p.str("agents-file", "")) == "" {
+		return c.usage("--agents-file 的值不能为空；不传则用默认主档 %s", agentsFile())
+	}
 	target := p.str("agents-file", "")
 	if target == "" {
 		target = agentsFile()
 	}
-	dry := p.boolean("dry-run")
 
 	switch argv[0] {
-	case "install":
-		res, err := rules.Apply(target, rules.DefaultBlock(), false, dry)
-		return c.reportRules(res, err, p)
-	case "uninstall":
-		res, err := rules.Apply(target, rules.DefaultBlock(), true, dry)
+	case "install", "uninstall":
+		dry := p.boolean("dry-run")
+		res, err := rules.Apply(target, rules.DefaultBlock(), argv[0] == "uninstall", dry)
 		return c.reportRules(res, err, p)
 	case "status":
+		// status 不接受 --dry-run：它不写盘，收下这个旗标只会造成误解。
+		if p.has("dry-run") {
+			return c.usage("status 不接受 --dry-run（它不写任何东西）")
+		}
 		st, err := rules.Inspect(target)
 		if err != nil {
 			return c.fail("%v", err)
@@ -71,7 +77,7 @@ func (c *ctx) runRules(argv []string) int {
 		}
 		return 0
 	default:
-		return c.usage("未知子命令 %q；rules 支持 install / uninstall / status", argv[0])
+		return c.usage("未知子命令 %q；rules 支持 install / uninstall / status（子命令要写在旗标前面）", argv[0])
 	}
 }
 

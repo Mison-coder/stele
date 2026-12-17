@@ -3,10 +3,11 @@ name: release
 # 发版流程：推 v* tag → 六平台交叉编译 → 校验和 → GitHub Release（先草稿）。
 # 产物先落草稿，人工核对 SHA256SUMS 与 Release 说明后再 publish——
 # 发布是单向门，机器只做可重复的部分。
+# 只由 tag 触发。workflow_dispatch 时 GITHUB_REF_NAME 是分支名，
+# tag 校验与建 Release 都不成立（评审实测确认会第一步就红）。
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: write

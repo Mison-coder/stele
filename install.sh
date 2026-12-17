@@ -93,8 +93,13 @@ if [ -d "$CLAUDE_SKILLS" ]; then run ln -sfn "$SKILL_DIR" "$CLAUDE_SKILLS/stele"
 if [ -d "$CODEX_SKILLS" ]; then run ln -sfn "$SKILL_DIR" "$CODEX_SKILLS/stele"; fi
 
 say "- 往共享主档插规则段（${RULES}）"
-RB=$(rules_target) || { echo "找不到 stele 二进制" >&2; exit 1; }
-run "$RB" rules install --agents-file "$RULES"
+if [ "$DRY" -eq 1 ]; then
+  # dry-run 只打印计划，不要求二进制已就位：全新 checkout 上也要能跑。
+  say "  [dry-run] stele rules install --agents-file $RULES"
+else
+  RB=$(rules_target) || { echo "找不到 stele 二进制" >&2; exit 1; }
+  "$RB" rules install --agents-file "$RULES"
+fi
 
 say ""
 say "完成。验证："

@@ -84,11 +84,27 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 			return "", "", false, fmt.Errorf("主档里的规则段标记顺序颠倒（end 在 start 之前），请手工检查后重试")
 		}
 		if remove {
-			newText := strings.TrimRight(head, "\n")
-			if strings.TrimSpace(head) != "" {
-				newText += "\n\n"
+			// 分隔空行只在两侧都有内容时才补：
+			// 规则段在文件末尾时，尾段为空就不该凭空多出换行——
+			// fuzz 用循环不变量（remove→insert→remove == remove）抓到的就是这个。
+			headTrimmed := strings.TrimRight(head, "\n")
+			tailTrimmed := strings.TrimLeft(tail, "\n")
+			var newText string
+			switch {
+			case strings.TrimSpace(headTrimmed) != "" && strings.TrimSpace(tailTrimmed) != "":
+				// 两侧都有内容：补一个分隔空行。
+				newText = headTrimmed + "\n\n" + tailTrimmed
+			case head != "" && strings.TrimSpace(head) == "":
+				// head 只有空白：插入时保留了它，移除也原样保留。
+				newText = head + tailTrimmed
+			case tailTrimmed != "" && strings.TrimSpace(tailTrimmed) == "":
+				// tail 只剩空白行（\v\f 这类垂直空白也是空白行）：
+				// 保留原始换行结构，不把空白字符粘到正文上（fuzz 语料案例）。
+				newText = headTrimmed + tail
+			default:
+				// 规则段在文件末尾或开头：不凭空补换行。
+				newText = headTrimmed + tailTrimmed
 			}
-			newText += strings.TrimLeft(tail, "\n")
 			if newText == text {
 				return text, ActionAbsent, false, nil
 			}
@@ -114,21 +130,67 @@ func Patch(text, block string, remove bool) (out string, action Action, changed 
 	default:
 		// 首次插入：放在第一个二级标题之前。部分 harness 只读文档开头若干字节，
 		// 插在前部才能保证规则真的进得了上下文。
-		lines := strings.Split(text, "\n")
-		insertAt := len(lines)
-		for i, line := range lines {
-			if i > 0 && strings.HasPrefix(line, "## ") {
-				insertAt = i
-				break
-			}
+		// 全程用原始字节偏移，不做 split/join 重建——行级重建会在边界丢换行
+		//（fuzz 语料抓到过：join(lines[:i]) 丢掉行分隔符）。
+		offset := findInsertOffset(text)
+		head, tail := text[:offset], text[offset:]
+
+		var sep1 string
+		switch {
+		case strings.TrimSpace(head) == "":
+			// head 为空或纯空白：原样保留（"\n## 标题" 与 "## 标题" 的差别
+			// 在移除时无法复原，所以插入时也不能动它）。
+			sep1 = head
+		case strings.HasSuffix(head, "\n\n"):
+			sep1 = ""
+		case strings.HasSuffix(head, "\n"):
+			sep1 = "\n"
+		default:
+			// head 不以换行结尾（EOF 无换行）。
+			sep1 = "\n\n"
 		}
-		head := strings.TrimRight(strings.Join(lines[:insertAt], "\n"), "\n")
-		tail := strings.TrimLeft(strings.Join(lines[insertAt:], "\n"), "\n")
-		if head == "" {
-			return block + "\n\n" + tail, ActionInserted, true, nil
+
+		var sep2 string
+		switch {
+		case tail == "":
+			sep2 = "\n" // 让文件以换行结尾
+		case strings.HasPrefix(tail, "\n\n"):
+			sep2 = ""
+		case strings.HasPrefix(tail, "\n"):
+			sep2 = "\n"
+		default:
+			sep2 = "\n\n"
 		}
-		return head + "\n\n" + block + "\n\n" + tail, ActionInserted, true, nil
+
+		return head + sep1 + block + sep2 + tail, ActionInserted, true, nil
 	}
+}
+
+// findInsertOffset 返回规则段的插入字节偏移（一定落在行首或文本末尾）：
+// 优先第一个二级标题的行首；没有 H2 就插到第一个段落之后（第一个空行行的行首）；
+// 都没有就追加到末尾。追加到末尾会让规则段落进部分 harness 的截断区之外，
+// 所以只在文档真的没有结构时才这么做。
+func findInsertOffset(text string) int {
+	lines := strings.SplitAfter(text, "\n") // 保留行终止符，偏移可直接累加
+	offset := 0
+	for i, line := range lines {
+		start := offset
+		offset += len(line)
+		if i > 0 && strings.HasPrefix(line, "## ") {
+			return start
+		}
+	}
+	prevBlank := false
+	offset = 0
+	for i, line := range lines {
+		start := offset
+		offset += len(line)
+		if i > 0 && prevBlank {
+			return start
+		}
+		prevBlank = strings.TrimSpace(strings.TrimSuffix(line, "\n")) == ""
+	}
+	return len(text)
 }
 
 // splitOnce 在第一次出现 sep 处切分，返回 sep 之前与之后的内容。
@@ -141,6 +203,11 @@ func splitOnce(s, sep string) (before, after string) {
 }
 
 // Apply 对主档文件执行插入或移除，负责备份与写入。dryRun 时只算不写。
+//
+// 已知边界：这里没有加锁（主档不在 stele 管的目录里，借用 store 的锁会把
+// 锁文件写进用户的 dotfiles）。读-改-写窗口内如果有别的进程编辑主档，
+// stele 会覆盖它——安装/卸载是少见的低频操作，且失败可用 .bak-stele 恢复；
+// 真正的并发编辑场景请先手工确认主档没有被别的会话打开。
 func Apply(path, block string, remove, dryRun bool) (Result, error) {
 	res := Result{Path: path}
 
@@ -199,11 +266,23 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 
 	// 备份只留第一次：反复重装不该覆盖掉安装前的原始版本。
 	backup := target + ".bak-stele"
-	if _, err := os.Stat(backup); os.IsNotExist(err) && len(data) > 0 {
-		if err := writePreserving(backup, data, fileMode(target)); err != nil {
-			return res, fmt.Errorf("写备份失败: %w", err)
+	if len(data) > 0 {
+		fi, statErr := os.Stat(backup)
+		switch {
+		case statErr == nil && fi.Mode().IsRegular():
+			// 备份已存在，保留原始那份。
+		case statErr == nil:
+			// 备份位置不是普通文件（目录、软链、设备）：没法安全保存原始内容。
+			return res, fmt.Errorf("备份 %s 不是普通文件（%s），拒绝改写主档；先手工处理它", backup, fi.Mode())
+		case os.IsNotExist(statErr):
+			if err := writePreserving(backup, data, fileMode(target)); err != nil {
+				return res, fmt.Errorf("写备份失败: %w", err)
+			}
+			res.Backup = backup
+		default:
+			// 备份状态未知（权限、IO 错误）就不能继续覆盖主档。
+			return res, fmt.Errorf("检查备份 %s 失败: %w", backup, statErr)
 		}
-		res.Backup = backup
 	}
 
 	if err := writePreserving(target, []byte(newText), fileMode(target)); err != nil {
