@@ -6,7 +6,7 @@
 
 [![Go](https://img.shields.io/badge/Go-1.25%2B-2370E8?style=flat-square&labelColor=0A0A0A)](https://go.dev)
 [![Deps](https://img.shields.io/badge/Deps-Stdlib%20Only-2BA676?style=flat-square&labelColor=0A0A0A)](#设计取舍)
-[![Cold Start](https://img.shields.io/badge/Cold%20Start-~9ms-A98BF7?style=flat-square&labelColor=0A0A0A)](#验收)
+[![Cold Start](https://img.shields.io/badge/Cold%20Start-7-20ms-A98BF7?style=flat-square&labelColor=0A0A0A)](#验收)
 [![Index](https://img.shields.io/badge/Index-None-F3ACF0?style=flat-square&labelColor=0A0A0A)](#没有一个索引文件)
 [![Harness](https://img.shields.io/badge/Harness-5%20agents-FF5A5A?style=flat-square&labelColor=0A0A0A)](#五个-harness)
 [![License](https://img.shields.io/badge/License-MIT-0A0A0A?style=flat-square)](LICENSE)
@@ -121,7 +121,7 @@ when: 涉及生产发布或上线交接时触发
 
 **密钥拦截没有逃生口。** 17 类高置信度凭证正则命中即拒，刻意不提供 `--allow-secret`：一个能被 prompt 诱导使用的开关等于没有防线。
 
-**单二进制，纯标准库，无网络。** 冷启动 20ms；所有数据都是 `~/.stele` 下的 Markdown。
+**单二进制，纯标准库，无网络。** 冷启动：Linux 容器 7ms、macOS 约 15–20ms（同一台机器上 `/bin/echo` 的进程启动基线约 12ms）；所有数据都是 `~/.stele` 下的 Markdown。
 
 ## 验收
 

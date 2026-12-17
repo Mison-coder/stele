@@ -111,3 +111,38 @@ func TestSyncDryRunDoesNotTouchRepo(t *testing.T) {
 		t.Fatal("dry-run 不应创建仓库")
 	}
 }
+
+// sync 的提交范围必须等于扫描范围：非 .md 与子目录不得被 git add -A 顺带提交。
+func TestSyncDoesNotCommitUnscannedFiles(t *testing.T) {
+	gitEnv(t)
+	home, _ := setup(t)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ok.md"), []byte("---\ntitle: 好\nwhen: 测试\n---\n\n内容\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("token ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "deep.md"), []byte("password: hunter2secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, errOut := runCLI(t, "", "sync", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("sync 失败: %s", errOut)
+	}
+	out, err := exec.Command("git", "-C", dir, "ls-files").CombinedOutput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := string(out)
+	if strings.Contains(files, "notes.txt") || strings.Contains(files, "sub/deep.md") {
+		t.Fatalf("未扫描的文件被提交了:\n%s", files)
+	}
+	if !strings.Contains(files, "ok.md") {
+		t.Fatalf("应提交已扫描的 ok.md:\n%s", files)
+	}
+}

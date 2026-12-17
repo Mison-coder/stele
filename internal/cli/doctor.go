@@ -22,10 +22,19 @@ const (
 const trashPrefix = ".stele-trash-"
 
 type doctorIssue struct {
-	Scope  string `json:"scope"`
-	File   string `json:"file"`
-	Kind   string `json:"kind"`
-	Detail string `json:"detail"`
+	Scope    string `json:"scope"`
+	File     string `json:"file"`
+	Kind     string `json:"kind"`
+	Detail   string `json:"detail"`
+	Advisory bool   `json:"advisory,omitempty"`
+}
+
+// advisoryKinds 是提示级问题：值得看一眼，但不该让 CI 或脚本把仓库判为不健康。
+var advisoryKinds = map[string]bool{
+	"no_when":          true, // 降级值仍可检索
+	"large":            true, // 8KB 一档，只是成本提示
+	"bad_name":         true, // 空格提示，明说「无需处理」
+	"when_not_trigger": true,
 }
 
 func (c *ctx) runDoctor(argv []string) int {
@@ -57,8 +66,18 @@ func (c *ctx) runDoctor(argv []string) int {
 	issues = append(issues, c.crossScopeDuplicates(scopes)...)
 	issues = append(issues, c.orphanProjects(scopes)...)
 
+	blockingCount := 0
+	for _, it := range issues {
+		if !advisoryKinds[it.Kind] {
+			blockingCount++
+		}
+	}
+	for i := range issues {
+		issues[i].Advisory = advisoryKinds[issues[i].Kind]
+	}
+
 	if p.boolean("json") {
-		return c.writeJSON(map[string]any{"ok": len(issues) == 0, "issues": issues})
+		return c.writeJSON(map[string]any{"ok": blockingCount == 0, "issues": issues})
 	}
 	for _, item := range issues {
 		fmt.Fprintf(c.out, "%s/%s: %s\n", item.Scope, item.File, item.Detail)
@@ -67,8 +86,22 @@ func (c *ctx) runDoctor(argv []string) int {
 		fmt.Fprintln(c.out, "记忆目录健康")
 		return 0
 	}
-	fmt.Fprintf(c.out, "共 %d 个问题\n", len(issues))
-	return 1
+	var blocking, advisory int
+	for _, it := range issues {
+		if advisoryKinds[it.Kind] {
+			advisory++
+		} else {
+			blocking++
+		}
+	}
+	if advisory > 0 {
+		fmt.Fprintf(c.out, "提示 %d 条；", advisory)
+	}
+	fmt.Fprintf(c.out, "问题 %d 条\n", blocking)
+	if blocking > 0 {
+		return 1
+	}
+	return 0
 }
 
 // checkScope 只读地检查一个作用域：不落盘、不加锁、不改任何东西。

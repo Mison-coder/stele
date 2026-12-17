@@ -53,7 +53,7 @@ func TestDoctorReportsMissingFields(t *testing.T) {
 	if !strings.Contains(out, "global/只有标题.md: 缺 when") {
 		t.Fatalf("应报告缺 when:\n%s", out)
 	}
-	if !strings.Contains(out, "共 3 个问题") {
+	if !strings.Contains(out, "问题 1 条") {
 		t.Fatalf("问题数不对:\n%s", out)
 	}
 }

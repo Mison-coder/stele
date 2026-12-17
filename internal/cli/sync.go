@@ -109,7 +109,13 @@ func (c *ctx) runSync(argv []string) int {
 		}
 		return c.finishSync(res, p)
 	}
-	if _, err := git(dir, "add", "-A"); err != nil {
+	// 显式列出要提交的文件：与扫描清单严格一致，未扫描的内容进不了提交。
+	args := []string{"add", "--"}
+	for _, f := range files {
+		args = append(args, f)
+	}
+	args = append(args, ".gitignore")
+	if _, err := git(dir, args...); err != nil {
 		return c.fail("git add 失败: %v", err)
 	}
 	if isCleanIndex(dir) {
@@ -164,7 +170,9 @@ func (c *ctx) finishSync(res syncResult, p *parsed) int {
 	return 0
 }
 
-// scanSyncSources 列出 global 目录下要提交的文件，并做密钥扫描。
+// scanSyncSources 列出 global 作用域要提交的文件，并做密钥扫描。
+// 只认顶层的 .md：sync 提交范围与扫描范围必须一致——
+// 若用 git add -A，则 notes.txt、子目录里未经扫描的文件会被一并提交。
 func scanSyncSources(dir string) ([]string, []struct {
 	file, rule string
 	line       int

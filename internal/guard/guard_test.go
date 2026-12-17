@@ -149,3 +149,16 @@ func TestScanSecretsAllowsProse(t *testing.T) {
 		}
 	}
 }
+
+// 官方 OpenAI 项目的 sk-proj- 形态带连字符，旧的 [A-Za-z0-9]{24,} 匹配不到。
+func TestScanSecretsOpenAIProjectKeys(t *testing.T) {
+	for _, s := range []string{
+		"sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+		"sk-svcacct-AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+		"sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz",
+	} {
+		if _, hit := ScanSecrets("key = " + s); !hit {
+			t.Errorf("未拦截: %s", s[:20])
+		}
+	}
+}

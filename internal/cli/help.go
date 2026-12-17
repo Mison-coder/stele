@@ -7,7 +7,7 @@ func (c *ctx) printActions() {
 可用动作:
   stele ls                            列出记忆（最近改过的在前）
   stele cat <id>                      读一条记忆，顺便拿到 etag
-  stele add --title 标题 "正文"        新建一条记忆
+  stele add --title T --when W "正文"  新建一条记忆
   stele edit <id> --etag <e> "新正文"  更新一条记忆
   stele rm <id> --etag <e>            删除一条记忆
   stele find <关键词>                  检索记忆

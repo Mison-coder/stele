@@ -1,7 +1,8 @@
-# 构建产物：install.sh 依赖仓库根目录的 ./mem，但不入库
-/mem
-/mem.exe
-# 评审与临时产物
+# 构建产物：install.sh 依赖仓库根目录的 ./stele，但不入库
+/stele
+/stele.exe
+*.test
+# 本地评审与临时产物
 /review/
 *.log
 .DS_Store

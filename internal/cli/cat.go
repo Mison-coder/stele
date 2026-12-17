@@ -86,7 +86,14 @@ func (c *ctx) runCat(argv []string) int {
 			item := catItem{itemJSON: itemFor(hit.scope, hit.entry), Body: hit.entry.Doc.Body}
 			items = append(items, item)
 		}
-		return c.writeJSON(items)
+		if code := c.writeJSON(items); code != 0 {
+			return code
+		}
+		// 与文本模式一致：有缺失就 exit 1，别让脚本拿不到失败信号。
+		if len(missing) > 0 {
+			return 1
+		}
+		return 0
 	}
 
 	for i, hit := range hits {

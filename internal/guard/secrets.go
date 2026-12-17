@@ -21,7 +21,7 @@ type Finding struct {
 var Rules = []Rule{
 	{Name: "private_key", Pattern: regexp.MustCompile(`-----BEGIN [A-Za-z0-9 ]*PRIVATE KEY-----`)},
 	{Name: "anthropic_key", Pattern: regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{4,}`)},
-	{Name: "openai_key", Pattern: regexp.MustCompile(`\bsk-[A-Za-z0-9]{24,}`)},
+	{Name: "openai_key", Pattern: regexp.MustCompile(`\bsk-(?:proj-|svcacct-|admin-|None-)?[A-Za-z0-9_-]{24,}`)},
 	{Name: "github_token", Pattern: regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{30,}`)},
 	{Name: "github_pat", Pattern: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`)},
 	{Name: "aws_access_key", Pattern: regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)},

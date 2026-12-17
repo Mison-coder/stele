@@ -505,3 +505,29 @@ func TestWhenFallbackSkipsStructuralLines(t *testing.T) {
 		}
 	}
 }
+
+// cat --json 部分缺失也要 exit 1，别让脚本拿不到失败信号。
+func TestCatJSONMissingExitsNonZero(t *testing.T) {
+	setup(t)
+	_, _, _ = runCLI(t, "", "add", "--scope", "global", "--title", "存在", "--when", "测试", "内容")
+	code, out, _ := runCLI(t, "", "cat", "--scope", "global", "存在", "不存在", "--json")
+	if code != 1 {
+		t.Fatalf("部分缺失时 json 模式也应 exit 1，实际 %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "存在") {
+		t.Fatalf("找到的条目仍应输出: %s", out)
+	}
+}
+
+// doctor 的提示级问题（如文件名含空格）不该让脚本判为不健康。
+func TestDoctorAdvisoryDoesNotFail(t *testing.T) {
+	home, _ := setup(t)
+	writeGlobalFile(t, home, "带 空格.md", "---\ntitle: 带 空格\nwhen: 涉及测试时\n---\n\n正文\n")
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("仅提示性问题时应 exit 0，实际 %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "提示") {
+		t.Fatalf("应给出提示汇总:\n%s", out)
+	}
+}
