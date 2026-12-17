@@ -12,9 +12,6 @@ import (
 	"stele/internal/store"
 )
 
-// Version 是 CLI 版本号。
-const Version = "0.3.1"
-
 var (
 	stdout io.Writer = os.Stdout
 	stderr io.Writer = os.Stderr
@@ -24,6 +21,19 @@ var (
 var (
 	errNoRepo   = errors.New("当前目录不在 git 仓库内，无法使用 project 作用域；请改用 --scope global，或先在当前目录 git init")
 	errBadScope = errors.New("--scope 只能是 all、project 或 global")
+)
+
+// 退出码是 CLI 对外契约的一部分，脚本会依赖它：
+//
+//	0 成功
+//	1 运行时失败（记忆不存在、etag 不匹配、密钥被拦、doctor 发现问题）
+//	2 用法错误（参数不对、命令不存在、歧义需要显式指定作用域）
+//	3 输出失败（非 EPIPE 的写错误：磁盘满、失效 fd；管道提前关闭走 SIGPIPE=141）
+const (
+	ExitOK      = 0
+	ExitFailure = 1
+	ExitUsage   = 2
+	ExitIOError = 3
 )
 
 // Run 执行一次 CLI，返回退出码。
@@ -37,8 +47,15 @@ func run(argv []string, out, errw io.Writer, in io.Reader) int {
 		fmt.Fprintf(errw, "错误: %v\n", err)
 		return 1
 	}
-	c := &ctx{store: st, out: out, errw: errw, in: in}
-	return c.dispatch(argv)
+	// stdout 的写错误要被记住：结果没写出去就不能算成功。
+	ow := &writer{w: out}
+	c := &ctx{store: st, out: ow, errw: errw, in: in}
+	code := c.dispatch(argv)
+	if ow.failed() != nil && code == 0 {
+		fmt.Fprintf(errw, "错误: 输出失败: %v\n", ow.failed())
+		return ExitIOError
+	}
+	return code
 }
 
 type ctx struct {
@@ -61,8 +78,7 @@ func (c *ctx) dispatch(argv []string) int {
 		c.printHelp()
 		return 0
 	case "version", "-v", "--version":
-		fmt.Fprintf(c.out, "stele v%s\n", Version)
-		return 0
+		return c.runVersion(argv[1:])
 	}
 	if strings.HasPrefix(argv[0], "-") {
 		return c.runLs(argv, true)
@@ -86,6 +102,8 @@ func (c *ctx) dispatch(argv []string) int {
 		return c.runDoctor(rest)
 	case "sync":
 		return c.runSync(rest)
+	case "rules":
+		return c.runRules(rest)
 	case "write":
 		return c.usage("write 已拆成两个动词：新建用 stele add，更新用 stele edit")
 	default:

@@ -6,3 +6,7 @@
 /review/
 *.log
 .DS_Store
+
+# lint 本地缓存
+/.golangci-cache/
+coverage.out

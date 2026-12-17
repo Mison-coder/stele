@@ -1,0 +1,65 @@
+name: Bug 报告
+description: 记忆读不出、写不进、装不上、注入不生效
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先确认不是预期行为：`docs/DESIGN.md` 里写了作用域歧义、etag 规则和规则段的约定。
+        贴日志前把密钥、路径里的用户名脱敏。
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 发生了什么？你期望什么？
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 最小复现最好；先粘 `stele version --verbose` 的输出。
+      placeholder: |
+        1. `stele add --title ...`
+        2. `stele ls`
+        3. 看到 ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: "`stele version --verbose` 的最后三行（commit / built / go）"
+    validations:
+      required: true
+  - type: dropdown
+    id: harness
+    attributes:
+      label: 用什么 Agent 工具
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - dsh / dsh-tui
+        - Antigravity
+        - omp
+        - 其他 / 纯命令行
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: stele doctor 输出
+      render: text
+  - type: textarea
+    id: rules
+    attributes:
+      label: stele rules status 输出
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 已确认
+      options:
+        - label: 我已在隔离环境（或临时 HOME）里复现过
+        - label: 我确认日志里没有密钥或个人敏感信息

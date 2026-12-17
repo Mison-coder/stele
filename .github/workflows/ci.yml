@@ -2,18 +2,152 @@ name: ci
 
 on:
   push:
+    branches: [master, main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  verify:
+  lint:
+    name: lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: fmt + vet（与本地 make check 同源）
+        run: make fmt-check vet
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # 不含 windows：文件权限语义（0600/0700 断言）与 flock（lock_other.go
+        # 目前是无操作）都没适配，装进矩阵只会制造红灯假信号。windows 先只保证能编译。
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 单元测试（含竞态检测）
+        run: make race
+
+  windows-build:
+    name: windows 构建冒烟
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 编译（Windows 上 flock 退化为无操作，行为见 docs/DESIGN.md）
+        run: go build ./... && go vet ./...
+      - name: 覆盖率
+        if: runner.os == 'Linux'
+        run: go test -coverprofile=coverage.out ./...
+      - name: 上传覆盖率
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+  fuzz:
+    name: fuzz（短时）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
-      - name: 单元测试与验收
+          go-version-file: go.mod
+          cache: true
+      - name: 种子语料冒烟
+        run: go test -run Fuzz ./internal/rules ./internal/store ./internal/guard
+      - name: 逐目标真模糊（各 30s；-fuzz 一次只能指定一个目标）
+        run: make fuzz-real
+
+  acceptance:
+    name: 隔离安装验收
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: verify.sh
+        run: ./verify.sh
+      - name: acceptance.sh（不触碰真实家目录）
+        run: ./tests/acceptance.sh
+
+  linux-docker:
+    name: Linux 专项（容器）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 容器内验收
+        run: ./tests/docker/run.sh
+
+  build:
+    name: 构建产物
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 交叉编译（darwin/linux/windows × amd64/arm64）
         run: |
-          ./verify.sh
-          ./tests/acceptance.sh
-          ./tests/docker/linux-checks.sh
+          set -eu
+          mkdir -p dist
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            out="dist/stele-${os}-${arch}"
+            [ "$os" = "windows" ] && out="$out.exe"
+            echo "构建 $out"
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 \
+              go build -trimpath -ldflags "-s -w \
+                -X stele/internal/version.Version=$(make -s version) \
+                -X stele/internal/version.Commit=${GITHUB_SHA::7} \
+                -X stele/internal/version.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              -o "$out" ./cmd/stele
+          done
+          cd dist && sha256sum stele-* > SHA256SUMS && cat SHA256SUMS
+      - name: 确认无 CGO 依赖（坏产物先拦住，再上传）
+        run: |
+          file dist/stele-linux-amd64
+          ldd dist/stele-linux-amd64 2>&1 | grep -q "not a dynamic executable" \
+            || { echo "产物不是静态链接"; ldd dist/stele-linux-amd64; exit 1; }
+      - name: 归档产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: stele-binaries
+          path: dist/

@@ -20,7 +20,7 @@ export GOCACHE GOTMPDIR=${TMPDIR:-/tmp}
 
 # 先确认 HERE 真的是仓库根：脚本被复制到别处时 dirname 推导会指向 /，
 # 后面 cp -R "$HERE" 就会去复制整个文件系统根。
-[ -f "$HERE/rules/AGENTS.md.block" ] && [ -f "$HERE/install.sh" ] || {
+[ -f "$HERE/internal/rules/AGENTS.md.block" ] && [ -f "$HERE/install.sh" ] || {
   printf '找不到仓库根（HERE=%s）；请从仓库内运行本脚本\n' "$HERE" >&2
   exit 1
 }
@@ -96,15 +96,20 @@ fi
 "$STELE" ls | grep -q "发版审批人" && die "删除后列表里还有条目"
 printf '  密钥被拦、删除需要 etag\n'
 
-say "安装脚本往返"
-cp "$HERE/rules/AGENTS.md.block" "$WORK/block.md"
+say "规则段往返（Go 实现，安装脚本的唯一路径）"
 printf '# 主档\n\n## 第一节\n内容\n' > "$WORK/AGENTS.md"
 cp "$WORK/AGENTS.md" "$WORK/AGENTS.orig.md"
-awk '/^  python3 - /{f=1;next} /^PY$/{f=0} f' "$HERE/install.sh" > "$WORK/patch.py"
-python3 "$WORK/patch.py" "$WORK/AGENTS.md" "$WORK/block.md" 0 0 > /dev/null
+"$STELE" rules install --agents-file "$WORK/AGENTS.md" > /dev/null \
+  || die "规则段安装失败"
 grep -q 'stele:start' "$WORK/AGENTS.md" || die "规则段没插进去"
-python3 "$WORK/patch.py" "$WORK/AGENTS.md" "$WORK/block.md" 1 0 > /dev/null
+"$STELE" rules install --agents-file "$WORK/AGENTS.md" > /dev/null \
+  || die "重复安装失败"
+[ "$(grep -c 'stele:start' "$WORK/AGENTS.md")" = "1" ] || die "重复安装产生了两段规则"
+"$STELE" rules uninstall --agents-file "$WORK/AGENTS.md" > /dev/null \
+  || die "规则段卸载失败"
 cmp -s "$WORK/AGENTS.md" "$WORK/AGENTS.orig.md" || die "卸载后没有逐字节还原"
+"$STELE" rules status --agents-file "$WORK/AGENTS.md" --json | grep -q '"present":false' \
+  || die "status 应报告规则段不存在"
 printf '  插入 / 幂等 / 卸载逐字节还原 通过\n'
 
 printf '\n全部通过\n'

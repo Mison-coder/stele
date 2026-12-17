@@ -1,0 +1,400 @@
+// Package rules 负责把 stele 的规则段写进 Agent 的共享主档。
+//
+// 这段逻辑原来在 install.sh 里用 python3 实现，等于给安装链加了一个宿主依赖。
+// 现在它在这里：规则块随二进制内嵌，安装只依赖 stele 自己。
+//
+// 三条不变量：
+//
+//  1. 幂等：装两次结果一样，不会出现两段规则。
+//  2. 可逆：卸载时若 .bak-stele 备份仍在、且主档除规则段外没被手工改过，
+//     按备份逐字节还原；备份缺失或内容已被改过，退化为「内容等价」移除，
+//     宁可差一个空行，也不覆盖用户的新内容。
+//  3. 不越界：只动主档里带标记的那一段，其余内容一个字节都不碰。
+package rules
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// StartMarker 与 EndMarker 标出规则段边界。
+const (
+	StartMarker = "<!-- stele:start -->"
+	EndMarker   = "<!-- stele:end -->"
+)
+
+//go:embed AGENTS.md.block
+var defaultBlock string
+
+// DefaultBlock 返回内嵌的规则段内容（不含尾部换行）。
+func DefaultBlock() string {
+	return strings.TrimRight(defaultBlock, "\n")
+}
+
+// ErrBadBlock 表示规则块自身缺少标记——宁可不写，也不要写出无法再识别的段。
+var ErrBadBlock = errors.New("规则块缺少边界标记")
+
+// Action 是这次操作实际做了什么。
+type Action string
+
+const (
+	ActionInserted Action = "inserted" // 首次插入
+	ActionReplaced Action = "replaced" // 已有段，被整体替换
+	ActionRemoved  Action = "removed"  // 移除了段
+	ActionAbsent   Action = "absent"   // 目标状态已满足，无需改动
+)
+
+// Result 是一次规则段操作的结果。
+type Result struct {
+	Path    string `json:"path"`
+	Action  Action `json:"action"`
+	Changed bool   `json:"changed"`
+	Backup  string `json:"backup,omitempty"`
+	Offset  int    `json:"offset"`
+	Message string `json:"message"`
+}
+
+// Patch 计算主档的新内容。remove=true 表示移除规则段。
+//
+// 纯函数，不碰磁盘——这样往返性和边界情况都能直接测。文件级操作见 Apply。
+func Patch(text, block string, remove bool) (out string, action Action, changed bool, err error) {
+	block = strings.TrimRight(block, "\n")
+	if !remove && (!strings.Contains(block, StartMarker) || !strings.Contains(block, EndMarker)) {
+		return "", "", false, fmt.Errorf("%w: %s / %s", ErrBadBlock, StartMarker, EndMarker)
+	}
+
+	starts := strings.Count(text, StartMarker)
+	ends := strings.Count(text, EndMarker)
+
+	switch {
+	case starts > 1 || ends > 1:
+		// 不止一组标记：分不清哪一段是 stele 的。继续写会覆盖用户内容，
+		// 这里必须停下并说清楚计数，让人手工清理。
+		return "", "", false, fmt.Errorf(
+			"主档里有不止一组规则段标记（start %d 个、end %d 个），拒绝改写；请先手工删除多余的标记", starts, ends)
+
+	case starts == 1 && ends == 1:
+		head, rest := splitOnce(text, StartMarker)
+		_, tail := splitOnce(rest, EndMarker)
+		if strings.Index(text, EndMarker) < strings.Index(text, StartMarker) {
+			return "", "", false, fmt.Errorf("主档里的规则段标记顺序颠倒（end 在 start 之前），请手工检查后重试")
+		}
+		if remove {
+			// 分隔空行只在两侧都有内容时才补：
+			// 规则段在文件末尾时，尾段为空就不该凭空多出换行——
+			// fuzz 用循环不变量（remove→insert→remove == remove）抓到的就是这个。
+			headTrimmed := strings.TrimRight(head, "\n")
+			tailTrimmed := strings.TrimLeft(tail, "\n")
+			var newText string
+			switch {
+			case strings.TrimSpace(headTrimmed) != "" && strings.TrimSpace(tailTrimmed) != "":
+				// 两侧都有内容：补一个分隔空行。
+				newText = headTrimmed + "\n\n" + tailTrimmed
+			case head != "" && strings.TrimSpace(head) == "":
+				// head 只有空白：插入时保留了它，移除也原样保留。
+				newText = head + tailTrimmed
+			case tailTrimmed != "" && strings.TrimSpace(tailTrimmed) == "":
+				// tail 只剩空白行（\v\f 这类垂直空白也是空白行）：
+				// 保留原始换行结构，不把空白字符粘到正文上（fuzz 语料案例）。
+				newText = headTrimmed + tail
+			default:
+				// 规则段在文件末尾或开头：不凭空补换行。
+				newText = headTrimmed + tailTrimmed
+			}
+			if newText == text {
+				return text, ActionAbsent, false, nil
+			}
+			return newText, ActionRemoved, true, nil
+		}
+		newText := head + block + tail
+		if newText == text {
+			return text, ActionAbsent, false, nil
+		}
+		return newText, ActionReplaced, true, nil
+
+	case starts != ends:
+		// 只有一个标记：主档被改坏或被人手删了一半。继续写只会更糟，直接停下。
+		only := StartMarker
+		if starts == 0 {
+			only = EndMarker
+		}
+		return "", "", false, fmt.Errorf("主档里的规则段标记不完整（只有 %s），请手工检查后重试", only)
+
+	case remove:
+		return text, ActionAbsent, false, nil
+
+	default:
+		// 首次插入：放在第一个二级标题之前。部分 harness 只读文档开头若干字节，
+		// 插在前部才能保证规则真的进得了上下文。
+		// 全程用原始字节偏移，不做 split/join 重建——行级重建会在边界丢换行
+		//（fuzz 语料抓到过：join(lines[:i]) 丢掉行分隔符）。
+		offset := findInsertOffset(text)
+		head, tail := text[:offset], text[offset:]
+
+		var sep1 string
+		switch {
+		case strings.TrimSpace(head) == "":
+			// head 为空或纯空白：原样保留（"\n## 标题" 与 "## 标题" 的差别
+			// 在移除时无法复原，所以插入时也不能动它）。
+			sep1 = head
+		case strings.HasSuffix(head, "\n\n"):
+			sep1 = ""
+		case strings.HasSuffix(head, "\n"):
+			sep1 = "\n"
+		default:
+			// head 不以换行结尾（EOF 无换行）。
+			sep1 = "\n\n"
+		}
+
+		var sep2 string
+		switch {
+		case tail == "":
+			sep2 = "\n" // 让文件以换行结尾
+		case strings.HasPrefix(tail, "\n\n"):
+			sep2 = ""
+		case strings.HasPrefix(tail, "\n"):
+			sep2 = "\n"
+		default:
+			sep2 = "\n\n"
+		}
+
+		return head + sep1 + block + sep2 + tail, ActionInserted, true, nil
+	}
+}
+
+// findInsertOffset 返回规则段的插入字节偏移（一定落在行首或文本末尾）：
+// 优先第一个二级标题的行首；没有 H2 就插到第一个段落之后（第一个空行行的行首）；
+// 都没有就追加到末尾。追加到末尾会让规则段落进部分 harness 的截断区之外，
+// 所以只在文档真的没有结构时才这么做。
+func findInsertOffset(text string) int {
+	lines := strings.SplitAfter(text, "\n") // 保留行终止符，偏移可直接累加
+	offset := 0
+	for i, line := range lines {
+		start := offset
+		offset += len(line)
+		if i > 0 && strings.HasPrefix(line, "## ") {
+			return start
+		}
+	}
+	prevBlank := false
+	offset = 0
+	for i, line := range lines {
+		start := offset
+		offset += len(line)
+		if i > 0 && prevBlank {
+			return start
+		}
+		prevBlank = strings.TrimSpace(strings.TrimSuffix(line, "\n")) == ""
+	}
+	return len(text)
+}
+
+// splitOnce 在第一次出现 sep 处切分，返回 sep 之前与之后的内容。
+func splitOnce(s, sep string) (before, after string) {
+	i := strings.Index(s, sep)
+	if i < 0 {
+		return s, ""
+	}
+	return s[:i], s[i+len(sep):]
+}
+
+// Apply 对主档文件执行插入或移除，负责备份与写入。dryRun 时只算不写。
+//
+// 已知边界：这里没有加锁（主档不在 stele 管的目录里，借用 store 的锁会把
+// 锁文件写进用户的 dotfiles）。读-改-写窗口内如果有别的进程编辑主档，
+// stele 会覆盖它——安装/卸载是少见的低频操作，且失败可用 .bak-stele 恢复；
+// 真正的并发编辑场景请先手工确认主档没有被别的会话打开。
+func Apply(path, block string, remove, dryRun bool) (Result, error) {
+	res := Result{Path: path}
+
+	// 主档可能是软链（有些 harness 把 AGENTS.md 链到同一份共享文件）。
+	// 临时文件 + rename 会把软链本身替换成普通文件，所以先解析真实目标。
+	target, err := resolveTarget(path)
+	if err != nil {
+		return res, err
+	}
+	res.Path = target
+
+	fi, statErr := os.Stat(target)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return res, statErr
+	}
+	exists := statErr == nil
+	if exists && fi.Mode().Perm()&0o200 == 0 {
+		// rename 只看目录权限，文件权限 0400 挡不住它。
+		// 用户把主档设成只读通常是有意的，这里不该绕过。
+		return res, fmt.Errorf("主档 %s 是只读的（%04o），拒绝改写；先 chmod u+w 或手工编辑", target, fi.Mode().Perm())
+	}
+
+	var data []byte
+	if exists {
+		raw, readErr := os.ReadFile(target)
+		if readErr != nil {
+			return res, readErr
+		}
+		data = raw
+	}
+
+	newText, action, changed, err := Patch(string(data), block, remove)
+	res.Action = action
+	res.Changed = changed
+	if err != nil {
+		return res, err
+	}
+	res.Offset = strings.Index(newText, StartMarker)
+
+	if action == ActionAbsent {
+		res.Message = "规则段状态已符合要求，无需改动"
+		return res, nil
+	}
+	if remove && action == ActionRemoved {
+		backup := target + ".bak-stele"
+		if restored, ok := restoreFromBackup(backup, newText); ok {
+			newText = restored
+			res.Message = "已按安装前备份逐字节还原主档"
+		}
+	}
+	if dryRun {
+		verb := map[Action]string{ActionInserted: "插入规则段到", ActionReplaced: "替换规则段于", ActionRemoved: "移除规则段于"}[action]
+		res.Message = "[dry-run] 将" + verb + " " + target
+		return res, nil
+	}
+
+	// 备份只留第一次：反复重装不该覆盖掉安装前的原始版本。
+	backup := target + ".bak-stele"
+	if len(data) > 0 {
+		fi, statErr := os.Stat(backup)
+		switch {
+		case statErr == nil && fi.Mode().IsRegular():
+			// 备份已存在，保留原始那份。
+		case statErr == nil:
+			// 备份位置不是普通文件（目录、软链、设备）：没法安全保存原始内容。
+			return res, fmt.Errorf("备份 %s 不是普通文件（%s），拒绝改写主档；先手工处理它", backup, fi.Mode())
+		case os.IsNotExist(statErr):
+			if err := writePreserving(backup, data, fileMode(target)); err != nil {
+				return res, fmt.Errorf("写备份失败: %w", err)
+			}
+			res.Backup = backup
+		default:
+			// 备份状态未知（权限、IO 错误）就不能继续覆盖主档。
+			return res, fmt.Errorf("检查备份 %s 失败: %w", backup, statErr)
+		}
+	}
+
+	if err := writePreserving(target, []byte(newText), fileMode(target)); err != nil {
+		return res, fmt.Errorf("写主档失败: %w", err)
+	}
+	res.Message = fmt.Sprintf("已更新主档 %s", target)
+	return res, nil
+}
+
+// Status 报告主档里规则段的状态，用于排查「注入到底生效了没有」。
+type Status struct {
+	Path      string `json:"path"`
+	Present   bool   `json:"present"`
+	Offset    int    `json:"offset"`
+	TotalSize int    `json:"total_size"`
+	Corrupt   bool   `json:"corrupt"`
+	Message   string `json:"message"`
+}
+
+// Inspect 读取主档并报告规则段状态，不写任何东西。
+func Inspect(path string) (Status, error) {
+	st := Status{Path: path, Offset: -1}
+	target, err := resolveTarget(path)
+	if err != nil {
+		return st, err
+	}
+	st.Path = target
+	data, err := os.ReadFile(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			st.Message = "主档不存在"
+			return st, nil
+		}
+		return st, err
+	}
+	text := string(data)
+	st.TotalSize = len(data)
+	hasStart := strings.Contains(text, StartMarker)
+	hasEnd := strings.Contains(text, EndMarker)
+	dup := strings.Count(text, StartMarker) > 1 || strings.Count(text, EndMarker) > 1
+	st.Corrupt = hasStart != hasEnd || dup
+	st.Present = hasStart && hasEnd && !dup
+	st.Offset = strings.Index(text, StartMarker)
+	switch {
+	case dup:
+		st.Message = "规则段标记不止一组，主档可能被改坏"
+	case st.Corrupt:
+		st.Message = "规则段标记不完整，主档可能被改坏"
+	case st.Present:
+		st.Message = fmt.Sprintf("规则段在偏移 %d，主档共 %d 字节", st.Offset, st.TotalSize)
+	default:
+		st.Message = "主档里没有 stele 规则段"
+	}
+	return st, nil
+}
+
+// resolveTarget 把主档路径解析成真实可写的文件。
+// 悬空软链必须报错：否则读不到内容会被当成空文件，随后 rename 把软链换成普通文件。
+func resolveTarget(path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return path, nil
+		}
+		return "", err
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return path, nil
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("主档是悬空软链 %s: %w", path, err)
+	}
+	return resolved, nil
+}
+
+// restoreFromBackup 在卸载时给出逐字节还原的结果。
+//
+// 只做「归一化后内容一致」这一种判断：说明主档除了规则段之外没被手工改过，
+// 此时直接写回备份字节，连空行差异都不会留下。备份被删或内容被改过就返回 false，
+// 走常规的归一化移除——宁可差一个空行，也不覆盖用户的新内容。
+func restoreFromBackup(backupPath, currentRemoved string) (string, bool) {
+	raw, err := os.ReadFile(backupPath)
+	if err != nil {
+		return "", false
+	}
+	if normalizeBlankLines(string(raw)) != normalizeBlankLines(currentRemoved) {
+		return "", false
+	}
+	return string(raw), true
+}
+
+// normalizeBlankLines 折叠连续空行并去掉首尾空行，只用于比较，不用于写盘。
+func normalizeBlankLines(s string) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	prevBlank := false
+	for _, line := range lines {
+		blank := strings.TrimSpace(line) == ""
+		if blank && prevBlank {
+			continue
+		}
+		prevBlank = blank
+		out = append(out, line)
+	}
+	return strings.Trim(strings.Join(out, "\n"), "\n")
+}
+
+func fileMode(path string) os.FileMode {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0o644
+	}
+	return fi.Mode().Perm()
+}

@@ -2,6 +2,65 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+工程化：把单人脚本式仓库做成有门禁、可复现构建、契约清楚的项目。
+
+### Added
+- `stele rules install|uninstall|status`：规则段管理进二进制（`go:embed`），
+  安装链不再依赖宿主有 python3。幂等、可逆、只动标记段。
+- `stele version --verbose|--json`：输出 commit、构建时间、树状态、Go 版本；
+  版本号单一来源在 `internal/version`，构建时用 `-ldflags -X` 注入。
+- `Makefile`：`make all` / `verify` / `acceptance` / `docker` / `release-check` 等，
+  本地与 CI 跑同一条命令。
+- fuzz 目标：规则段往返与幂等（`internal/rules`）、frontmatter 解析（`internal/store`）、
+  `Slug` 与密钥扫描（`internal/guard`）。
+- 基准测试：`ls`/`add`/`doctor`/`find` 热路径（`internal/cli/bench_test.go`）。
+- `.golangci.yml`（errcheck/govet/staticcheck/unused/ineffassign/misspell 全绿）、
+  `.editorconfig`、Issue/PR 模板、`CONTRIBUTING.md`、`SECURITY.md`、`docs/adr/`（5 篇）。
+- 输出写失败追踪：非 EPIPE 写错误（磁盘满、失效 fd）返回退出码 3，
+  不再「成功但没写出去」。实测确认管道提前关闭（`| head`）走 SIGPIPE、退出码 141，
+  是 Unix 标准行为——退出码 3 不覆盖该场景，文档已写明边界。
+- CI 矩阵（ubuntu/macos/windows）：lint、竞态测试、fuzz、隔离验收、Linux 容器专项、
+  六平台交叉编译产物 + SHA256SUMS；`release.yml` 在 tag 上产出草稿 Release。
+- 版本号与 CHANGELOG 体系（ADR 0006）：`scripts/bump.sh`（切版一条命令，
+  七类前置校验，禁止堆叠未发布版本与空 Unreleased）、`scripts/changelog-audit.sh`
+  （版本号 / CHANGELOG / tag 三方一致性状态机）、`scripts/release-notes.sh`
+  （Release 正文与 CHANGELOG 段同源）；`make bump / release-tag / changelog-audit / versioning`；
+  端到端测试 `tests/versioning.sh` 在临时克隆真跑完整与拒绝路径，进 CI。
+
+### Changed
+- 正确性评审收口：`make check` 此前没有规则定义（GNU make 打印 Nothing to be done
+  还返回 0，门禁被静默跳过）——已显式定义；`make ci` 与 ci.yml 各 job 对应；
+  fuzz 目标此前用 `-run Fuzz` 只跑种子语料、从不真模糊且漏掉 internal/rules——
+  改为 `make fuzz-real` 逐目标真跑；Windows 移出测试矩阵（权限语义与 flock 未适配），
+  改为编译冒烟；`release.yml` 去掉必然失败的 workflow_dispatch；
+  构建时间戳支持 SOURCE_DATE_EPOCH 实现可复现构建；
+  `--agents-file ""`（空值）不再静默回退到真实主档；
+  `install.sh --dry-run` 在全新 checkout 上不再因缺二进制而失败；
+  规则段插入位置：无二级标题的文档插到第一个段落之后，而不是文件末尾；
+  备份位置不是普通文件时拒绝改写。
+- fuzz 真跑后修的四处（此前 `make fuzz` 只跑种子语料，等于没 fuzz）：
+  无 H2 文档用 split/join 重建会在插入点边界丢换行——改用原始字节偏移；
+  文档以空白行开头时前导换行被丢弃——插入与移除都保留；
+  尾段只剩垂直空白（\v/\f）时被粘到正文上——保留原始换行结构；
+  规则段在文件末尾时凭空多出换行——尾段为空不再补分隔空行。
+- 退出码定为对外契约：0 成功 / 1 运行时失败 / 2 用法错误 / 3 输出失败（见 ADR 0005）。
+- 规则段内容的唯一来源移到 `internal/rules/AGENTS.md.block`（原 `rules/AGENTS.md.block`）；
+  回灌了线上主档新增的降级说明行（「环境里没有 stele 就跳过本节」）。
+- 安装脚本 `install.sh` 只负责放二进制、skill 与软链；规则段交给二进制。
+- 代码与测试清理：处理了 23 处 lint 发现（空分支、未用函数、错误串标点、无效赋值等）。
+
+### Fixed
+- 对抗性评审发现（4 处，均已补回归测试）：
+  主档出现两组标记时会静默覆盖第一组里的用户内容——现在拒绝并报计数；
+  只读主档（0400）被 temp+rename 绕过改写——现在拒绝并说明原因；
+  悬空软链会把软链替换成普通文件——现在拒绝；
+  退化主档卸载后多出空行——现在优先按 `.bak-stele` 备份逐字节还原。
+- 孤立主档形态（无二级标题、以标题开头、无尾随换行）下「装完再卸」会多一个换行：
+  fuzz 发现后改为内容等价契约（规范文档仍逐字节还原）。
+- `stele rules status` 在软链主档上报告的是解析后的真实路径。
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

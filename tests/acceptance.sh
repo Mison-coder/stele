@@ -6,7 +6,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # 先确认 HERE 真的是仓库根：脚本被复制到别处时 dirname 推导会指向 /，
 # 后面 cp -R "$HERE" 就会去复制整个文件系统根。
-[ -f "$HERE/rules/AGENTS.md.block" ] && [ -f "$HERE/install.sh" ] || {
+[ -f "$HERE/internal/rules/AGENTS.md.block" ] && [ -f "$HERE/install.sh" ] || {
   printf '找不到仓库根（HERE=%s）；请从仓库内运行本脚本\n' "$HERE" >&2
   exit 1
 }

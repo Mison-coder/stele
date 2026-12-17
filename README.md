@@ -32,11 +32,19 @@ $ stele ls
 
 ```sh
 git clone <this-repo> stele && cd stele
-go build -o stele ./cmd/stele      # Go 1.25+
+make                            # 构建带版本元数据的二进制（Go 1.25+）
 ./install.sh --dry-run          # 先看要改什么
 ./install.sh                    # 装二进制、装 skill、插规则段
 stele ls
 ```
+
+规则段的插入/卸载由二进制自己完成（`stele rules install|uninstall|status`），
+不依赖宿主的 python3；规则块内嵌在二进制里，`install.sh` 只是壳。
+
+**退出码是契约**（脚本可以放心依赖）：
+`0` 成功；`1` 运行时失败（不存在、etag 不匹配、密钥被拦、doctor 阻断级）；
+`2` 用法错误（参数不对、歧义需显式作用域）；`3` 非 EPIPE 的输出写失败
+（磁盘满等；`| head` 这类管道提前关闭走 SIGPIPE，退出码 141）。
 
 `install.sh` 只做三件事：
 
@@ -44,7 +52,7 @@ stele ls
 2. `SKILL.md` 放到 `~/.agents/skills/stele/`，软链进已存在的 `~/.claude/skills`、`~/.codex/skills`
 3. 往 `~/.agents/AGENTS.md` 插入约 1KB 规则（`<!-- stele:start -->` 标记，可重复执行）
 
-它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 逐字节还原规则段。
+它**不**碰 `~/.claude.json`、`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.codex/hooks.json`，也不碰任何 Git 仓库。`--uninstall` 还原规则段：有备份且主档未被手工改过时逐字节还原，否则内容等价移除。标记不完整、不止一组、顺序颠倒、主档只读、悬空软链这五种情况一律拒绝改写。
 
 ## 用法
 
@@ -126,10 +134,15 @@ when: 涉及生产发布或上线交接时触发
 ## 验收
 
 ```sh
-GOCACHE=/tmp/stele-gocache ./verify.sh
+make all          # 格式、vet、单测、竞态、覆盖率、lint、构建
+make verify       # 八步仓库验收
+make acceptance   # 隔离安装验收（假 HOME，不碰真实家目录）
+make docker       # Linux 容器专项（大小写碰撞、并行写、权限）
 ```
 
-八步：构建 → `go vet` → `go test -race` → 冷启动计时 → add/cat/edit/rm 往返 → etag 冲突拒绝 → 密钥拦截与删除 → 安装脚本插入/幂等/卸载逐字节还原。全部在临时目录里跑。
+`verify.sh` 八步：构建 → `go vet` → `go test -race` → 冷启动计时 → add/cat/edit/rm 往返 → etag 冲突拒绝 → 密钥拦截与删除 → 规则段插入/幂等/卸载逐字节还原（走 Go 实现）。全部在临时目录里跑。
+
+贡献流程见 `CONTRIBUTING.md`；安全边界见 `SECURITY.md`；设计决定的来龙去脉见 `docs/adr/`。
 
 ## 回退
 
