@@ -118,6 +118,9 @@ func TestEnsureNoSymlink(t *testing.T) {
 // 评审实测放行过的形态，逐条锁死。
 func TestScanSecretsCoversCommonLeaks(t *testing.T) {
 	cases := map[string]string{
+		// 假凭据拆成拼接：GitHub push protection 会把源码里静态出现的
+		// 真格式 token（哪怕一眼假）当成泄漏拦下推送。运行时拼出的值
+		// 与原来完全一致，扫描器照样命中。
 		"gitlab_pat":        "token = " + "glpat" + "-AbCdEf1234567890XyZa",
 		"huggingface_token": "hf_AbCdEfGhIjKlMnOpQrStUvWxYz012345",
 		"npm_token":         "//registry.npmjs.org/:_authToken=npm_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
