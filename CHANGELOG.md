@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- frontmatter 字段里的裸 `\r` 会带进 title/when，把 `ls` 的列表行拆成多行
+  （CI 真模糊抓到，输入形如 `000\r00000`）。解析出口统一单行化，
+  frontmatter 取值与正文降级两条路径都覆盖；语料留在
+  `internal/store/testdata/fuzz/FuzzFrontmatter/`。
+
 ## [0.4.0] - 2026-12-17
 
 工程化：把单人脚本式仓库做成有门禁、可复现构建、契约清楚的项目。

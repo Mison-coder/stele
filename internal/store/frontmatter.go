@@ -73,6 +73,13 @@ func ParseDoc(fileName, content string) Doc {
 	if d.When == "" {
 		d.When = TruncateRunes(firstMeaningfulLine(d.Body), WhenLimit)
 	}
+	// 无论哪条路径产出的字段都不带换行：frontmatter 按行解析，但 \r 可能
+	// 藏在行中间（CI 真模糊抓到的 "000\r00000" 案例）；降级读正文首行
+	// 时同理。字段最终进 ls 的列表行，多行会拆坏列表。
+	d.Title = singleLine(d.Title)
+	d.When = singleLine(d.When)
+	d.StoredTitle = singleLine(d.StoredTitle)
+	d.StoredWhen = singleLine(d.StoredWhen)
 	return d
 }
 
