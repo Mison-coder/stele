@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-18
+
 ### Changed
 - CI 门禁去掉两个 flaky 来源（都在首次真跑 CI 时实测到）：
   时间盒真模糊（`-fuzz` + `-fuzztime`）挪到 `fuzz-nightly.yml`（每天一次、可手动指定时长），
