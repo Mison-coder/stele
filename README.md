@@ -30,9 +30,35 @@ $ stele ls
 
 ## 快速开始
 
+不用装 Go——直接用 Release 里的预编译二进制（macOS / Linux / Windows，amd64 与 arm64 都有）。
+下面以 macOS amd64 为例，换平台改文件名即可（`stele-darwin-arm64`、`stele-linux-amd64` 等）：
+
 ```sh
-git clone <this-repo> stele && cd stele
-make                            # 构建带版本元数据的二进制（Go 1.25+）
+# 1. 下载产物与校验和（releases/latest/download 免 API、不会被限流）
+curl -fsSLO https://github.com/MisonL/stele/releases/latest/download/stele-darwin-amd64
+curl -fsSLO https://github.com/MisonL/stele/releases/latest/download/SHA256SUMS
+
+# 2. 校验（macOS 用 shasum；Linux 换成 sha256sum -c -）
+grep ' stele-darwin-amd64$' SHA256SUMS | shasum -a 256 -c -
+
+# 3. 装二进制、写规则段（规则块内嵌在二进制里，不依赖别的）
+mkdir -p ~/.local/bin
+install -m 0755 stele-darwin-amd64 ~/.local/bin/stele
+~/.local/bin/stele rules install        # 往 ~/.agents/AGENTS.md 插规则段，可重复执行
+
+# 4. 验证（确保 ~/.local/bin 在 PATH 里）
+stele version && stele doctor && stele ls
+```
+
+skill 文件在仓库的 `skills/stele/SKILL.md`：只装二进制的可以手动拷到
+`~/.agents/skills/stele/SKILL.md`，或走下面的 `./install.sh` 一并装好并软链进
+已存在的 `~/.claude/skills`、`~/.codex/skills`。
+
+或者从源码构建（要 Go 1.25+）：
+
+```sh
+git clone https://github.com/MisonL/stele stele && cd stele
+make                            # 构建带版本元数据的二进制
 ./install.sh --dry-run          # 先看要改什么
 ./install.sh                    # 装二进制、装 skill、插规则段
 stele ls

@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- README 快速开始给出免编译安装路径：`releases/latest/download` 直链下载
+  （不依赖 GitHub API，不会被匿名限流），grep + shasum/sha256sum 校验，
+  `stele rules install` 一条命令写规则段；clone 地址换成真实仓库。
+  全部命令在假 HOME 实测过。
 - 公开发布到 GitHub（MisonL/stele）：README 加 CI / Release 徽章、补仓库 topics。
   推送前清洗：调研记录里的本机路径改为通用写法，git 历史重写为干净版本；
   guard 测试里两条占位凭据字面量拆成拼接，避开 push protection 误判。
