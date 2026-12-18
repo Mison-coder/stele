@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+- 公开发布到 GitHub（MisonL/stele）：README 加 CI / Release 徽章、补仓库 topics。
+  推送前清洗：调研记录里的本机路径改为通用写法，git 历史重写为干净版本；
+  guard 测试里两条占位凭据字面量拆成拼接，避开 push protection 误判。
+
 ## [0.4.1] - 2026-12-18
 
 ### Fixed

@@ -4,11 +4,11 @@
 
 名字取自竖石碑（stele）：古代把要长期生效的公共记录刻在石头上，谁都能看、谁都能拓。这套记忆就是这么干的——纯文本、人机共读、多个工具共用一份。
 
+[![CI](https://img.shields.io/github/actions/workflow/status/MisonL/stele/ci.yml?branch=master&style=flat-square&label=CI&labelColor=0A0A0A)](https://github.com/MisonL/stele/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/MisonL/stele?style=flat-square&labelColor=0A0A0A)](https://github.com/MisonL/stele/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-2370E8?style=flat-square&labelColor=0A0A0A)](https://go.dev)
 [![Deps](https://img.shields.io/badge/Deps-Stdlib%20Only-2BA676?style=flat-square&labelColor=0A0A0A)](#设计取舍)
-[![Cold Start](https://img.shields.io/badge/Cold%20Start-7-20ms-A98BF7?style=flat-square&labelColor=0A0A0A)](#验收)
 [![Index](https://img.shields.io/badge/Index-None-F3ACF0?style=flat-square&labelColor=0A0A0A)](#没有一个索引文件)
-[![Harness](https://img.shields.io/badge/Harness-5%20agents-FF5A5A?style=flat-square&labelColor=0A0A0A)](#五个-harness)
 [![License](https://img.shields.io/badge/License-MIT-0A0A0A?style=flat-square)](LICENSE)
 
 ```
