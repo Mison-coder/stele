@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-18
+
 ### Fixed
 - Windows 上的进程间写锁从无操作改为真正的 `LockFileEx` 实现：此前并发写同一
   记忆目录在两个 Windows 进程间完全不互斥（`lock_other.go` 的注释还写着
