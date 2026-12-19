@@ -4,6 +4,33 @@
 
 ### Fixed
 
+- `scripts/release-notes.sh` 的临时文件名可预测（`/tmp/stele-release-notes.$$`）：同机其他
+  用户预置一个同名软链，awk 的重定向就会跟着软链写进任意文件。改用 `mktemp`。
+- `scripts/release-notes.sh` 不校验版本号，而版本号会被当成 awk 的正则传进去：
+  `release-notes.sh '.*'` 会匹配到任意一段，把「这版的发布说明」变成另一个版本的。现在
+  要求三段式数字（`0.5.2`），否则 exit 2。头注释里写了却没实现的 `--file` 也补上了
+  （写到指定文件并在 stdout 打印路径，供 CI 的 `body_path`）。
+- `tests/acceptance.sh` 不探测 GOCACHE 是否可写：`verify.sh` 有这个探测，验收脚本没有
+  ——GOCACHE 指到只读目录时验收第 1 步就挂。现在同样探测并换临时目录。
+- 验收脚本（`verify.sh`、`tests/acceptance.sh`、`scripts/bump.sh`）依赖宿主的 `python3`，
+  缺了会在中途报一句看不懂的错。现在开头就检查并说清用途与装法；README 也写明。
+- 文档与实际步骤数不符：README / DESIGN / Makefile 都写「`verify.sh` 八步」，脚本实际
+  九步（v0.5.0 加了 skill 往返那步）。现在三处都改成九步并补上这步的内容。
+- 冷启动门禁（50ms）与文档里的目标（20ms）没说清关系，README 看起来像「<20ms 是承诺」。
+  现在写明：设计目标 20ms，CI 门禁 50ms（runner 更慢，按 20ms 卡会误报）。
+- `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
+  显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
+- 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
+  属用法错误，现在 cat/edit/rm 都返回 2，并说明「ID 不合法」。
+- 写操作的 `--scope` 语义不对称：`edit --scope project global/X` 会被静默写成 global
+  （反方向的 `--scope global project/X` 却报冲突）；`--scope all` 在写路径被当成「没写」
+  而静默自动定位（`add --scope all` 则拒绝）。现在两个方向都报冲突（exit 2），写路径也
+  拒绝 `--scope all`（写必须落到一个具体作用域）。
+- `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
+  exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
+  存储（其余命令照旧在存储不可用时报错）。
+- `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
+  `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
 - `find`、`stele cat` 的「现有：…」列表、doctor 的跨作用域同名检查仍用 `List()`：
   读不动的文件被静默跳过——检索结果少了文件却不报错，「没搜到」会被当成「不存在」。
   现在这三处都改用 `ListDetailed()`：读不动的文件会被点名（`find` 报到 stderr 并返回 1）。
@@ -42,19 +69,6 @@
   建出了目录。现在 dry-run 什么都不建。
 - `stele add` 的跨作用域同名提醒打在 stdout 上：stdout 是命令的正经输出（脚本会拿它
   解析），提醒不该混进去。现在提醒走 stderr。
-- `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
-  显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
-- 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
-  属用法错误，现在 cat/edit/rm 都返回 2，并说明「ID 不合法」。
-- 写操作的 `--scope` 语义不对称：`edit --scope project global/X` 会被静默写成 global
-  （反方向的 `--scope global project/X` 却报冲突）；`--scope all` 在写路径被当成「没写」
-  而静默自动定位（`add --scope all` 则拒绝）。现在两个方向都报冲突（exit 2），写路径也
-  拒绝 `--scope all`（写必须落到一个具体作用域）。
-- `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
-  exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
-  存储（其余命令照旧在存储不可用时报错）。
-- `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
-  `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
 - `Edit` / `Remove` 的软链检查在取目录锁**之前**做（`Add` 在锁内）：检查与操作之间
   存在 TOCTOU 窗口——文件可能在两步之间被换成指向目录外的软链。三处现在统一在锁内检查。
   副作用：被软链拒绝的 `edit`/`rm` 现在会在目录里留下 `.stele.lock`（以前不会）。
@@ -74,6 +88,10 @@
 
 ### Changed
 
+- `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
+  `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case：
+  **这是破坏性改名**，读 `dryRun` 的消费方要改成 `dry_run`；写操作的 JSON 另增
+  `action` 字段（`add`/`edit`/`rm`）。
 - `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
   显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
 - 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
@@ -87,10 +105,6 @@
   存储（其余命令照旧在存储不可用时报错）。
 - `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
   `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
-- `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
-  `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case：
-  **这是破坏性改名**，读 `dryRun` 的消费方要改成 `dry_run`；写操作的 JSON 另增
-  `action` 字段（`add`/`edit`/`rm`）。
 
 ## [0.5.2] - 2026-12-19
 
