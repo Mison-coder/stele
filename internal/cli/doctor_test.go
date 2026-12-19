@@ -158,3 +158,141 @@ func TestDoctorReportsAtomicWriteLeftovers(t *testing.T) {
 		t.Fatalf("应报告改名残留:\n%s", out)
 	}
 }
+
+// 孤儿项目目录必须看得见（Linux 容器专项也钉着这条），但只能是提示级；
+// 当前仓库自己的目录不算孤儿——哪怕这次查的是 --scope global。
+func TestDoctorOrphanProjectsAreVisibleAndAdvisory(t *testing.T) {
+	home, _ := setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "自己的", "--when", "触发", "正文。"); code != 0 {
+		t.Fatalf("写 project 记忆失败: %s", errOut)
+	}
+	other := filepath.Join(home, "projects", "otherrepo123456")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "别人的记忆.md"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// --scope global：别的仓库目录仍然报出来（看得见），但只是提示级。
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("孤儿目录是提示级，--scope global 不该失败（exit=%d）:\n%s", code, out)
+	}
+	if !strings.Contains(out, "otherrepo123456") {
+		t.Fatalf("--scope global 也该把别的仓库目录报出来:\n%s", out)
+	}
+	if !strings.Contains(out, "提示") {
+		t.Fatalf("应计入提示而不是问题:\n%s", out)
+	}
+	// 当前仓库自己的目录不能被报成孤儿（旧实现在 --scope global 时把 cur 算成 ""，
+	// 连自己的目录一起报）。按磁盘上的目录名核对。
+	projDirs, err := os.ReadDir(filepath.Join(home, "projects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := ""
+	for _, d := range projDirs {
+		if d.Name() != "otherrepo123456" {
+			own = d.Name()
+		}
+	}
+	if own == "" {
+		t.Fatal("没找到当前仓库的 project 目录")
+	}
+	if strings.Contains(out, "projects/"+own) {
+		t.Fatalf("当前仓库自己的目录（%s）不该被报成孤儿:\n%s", own, out)
+	}
+
+	// 全量检查同样只提示，且点名是哪个目录。
+	code, out, _ = runCLI(t, "", "doctor", "--scope", "all")
+	if code != 0 {
+		t.Fatalf("--scope all 也不该因孤儿目录失败（exit=%d）:\n%s", code, out)
+	}
+	if !strings.Contains(out, "otherrepo123456") {
+		t.Fatalf("应指出是哪个目录:\n%s", out)
+	}
+}
+
+// 不在任何 git 仓库里时，projects/ 下的目录仍要看得见，但不能谎称「不属于当前仓库」。
+func TestDoctorOrphanOutsideRepoUsesHonestWording(t *testing.T) {
+	home, _ := setup(t) // setup 不建 git 仓库
+	other := filepath.Join(home, "projects", "somegone-1234567890")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "孤儿.md"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("仓库外孤儿目录只是提示级（exit=%d）:\n%s", code, out)
+	}
+	if !strings.Contains(out, "somegone-1234567890") {
+		t.Fatalf("仓库外也要看得见 project 目录:\n%s", out)
+	}
+	if strings.Contains(out, "不属于当前仓库") {
+		t.Fatalf("不在仓库里时不该断言「不属于当前仓库」:\n%s", out)
+	}
+	if !strings.Contains(out, "不在 git 仓库") {
+		t.Fatalf("文案应说明当前不在仓库里:\n%s", out)
+	}
+}
+
+// 退出码不能随输出格式变化（ADR 0005）：文本模式 exit 1 的情况，--json 也是 1。
+func TestDoctorJSONExitCodeMatchesText(t *testing.T) {
+	home, _ := setup(t)
+	if err := os.MkdirAll(filepath.Join(home, "global"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "global", "带凭证.md"),
+		[]byte("token: ghp_0123456789abcdefghijklmnopqrstuvwx\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	codeText, _, _ := runCLI(t, "", "doctor", "--scope", "global")
+	if codeText != 1 {
+		t.Fatalf("文本模式应 exit 1，实际 %d", codeText)
+	}
+	codeJSON, outJSON, _ := runCLI(t, "", "doctor", "--scope", "global", "--json")
+	if codeJSON != 1 {
+		t.Fatalf("--json 与文本模式同码，应 exit 1，实际 %d\n%s", codeJSON, outJSON)
+	}
+	if !strings.Contains(outJSON, `"ok":false`) {
+		t.Fatalf("--json 应报 ok:false:\n%s", outJSON)
+	}
+}
+
+// 跨作用域同名是受支持的状态（DESIGN §5）：doctor 要报出来，但只能是提示级——
+// 否则任何同时用了 project 与 global 的装机都会恒红。
+func TestDoctorCrossScopeDupIsAdvisory(t *testing.T) {
+	setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "同名条目", "--when", "触发", "项目那份。"); code != 0 {
+		t.Fatalf("写入 project 失败: %s", errOut)
+	}
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "同名条目", "--when", "触发", "全局那份。"); code != 0 {
+		t.Fatalf("写入 global 失败: %s", errOut)
+	}
+
+	code, out, _ := runCLI(t, "", "doctor", "--scope", "all")
+	if code != 0 {
+		t.Fatalf("跨作用域同名是提示级，不该让 doctor 失败（exit=%d）:\n%s", code, out)
+	}
+	if !strings.Contains(out, "跨作用域同名") {
+		t.Fatalf("仍应把同名报出来:\n%s", out)
+	}
+	if !strings.Contains(out, "提示 1 条") {
+		t.Fatalf("应计入提示而不是问题:\n%s", out)
+	}
+
+	// 真有阻断问题时仍然要红。
+	home := os.Getenv("STELE_HOME")
+	if err := os.WriteFile(filepath.Join(home, "global", "带凭证2.md"),
+		[]byte("aws_secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = runCLI(t, "", "doctor", "--scope", "all")
+	if code != 1 {
+		t.Fatalf("命中密钥应 exit 1，实际 %d:\n%s", code, out)
+	}
+}

@@ -5,6 +5,21 @@
 ## [0.5.1] - 2026-12-19
 
 ### Fixed
+- `stele doctor --json` 检出阻断级问题时仍返回 0（文本模式返回 1）：退出码不该随
+  输出格式变化（ADR 0005 的理由就是「脚本会 `if stele ls; then`」）。现在两种模式
+  同码，CI 用 `--json` 判健康才有效。
+- `stele doctor` 把两种**正常状态**判成阻断：`cross_scope_dup`（同名条目跨作用域
+  并存是 DESIGN §5 支持的状态，读会要求消歧、写必须显式指定）与 `orphan_project`
+  （别的仓库的记忆目录）。任何同时用了 project 与 global、或有第二个仓库的装机，
+  `stele doctor` 都会恒 exit 1，健康检查失去区分能力。两条都降为提示级——仍然报出来，
+  只是不影响退出码。
+- `stele doctor --scope global` 会把当前仓库自己的 `projects/` 目录也误报成「不属于
+  当前仓库的记忆目录」：定位当前仓库 id 时用的是「这次请求的 scope 里有没有 project」，
+  `--scope global` 时拿到空值，于是拿空串去比对、所有目录（含自己的）都被当成孤儿。
+  现在当前仓库 id 与请求的 scope 无关地解析（`--scope all` 取 project scope）：`--scope
+  global` 也能认出自己的目录、不报它；不在 git 仓库里时文案改说「当前目录不在 git
+  仓库里，无法判断这个项目目录是不是孤儿」，不再谎称「不属于当前仓库」。孤儿目录始终
+  可见（Linux 容器专项第 6 步钉着这条），但只是提示级、不影响退出码。
 - `stele skill status` 与 `stele skill uninstall` 对复制目录的判断粒度不一致：目录里
   还有用户文件时卸载会整目录跳过，status 却仍报 `unchanged`。现在两边一致——status
   会列出多余文件并说明卸载不会动它；目录里只有 stele 的文件加你的 `.stele-backup`
