@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-19
+
 ### Added
 - `stele skill install|uninstall|status [--dry-run] [--json]`：Agent skill 的内容
   随二进制内嵌（和规则段同一原则，见 ADR 0007）。原先 `SKILL.md` 只在仓库里，
