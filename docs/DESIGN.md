@@ -154,15 +154,24 @@ Agent 已经有 shell。一条命令比一个 server 省：不用常驻、不用
 - 权限：目录 `0700`，文件 `0600`；原子写（临时文件 + `fsync` + `rename`）。
 - `add` 在目录锁内完成「查重名 → 落盘」，并发不会产生两个同名文件。
 - **假定本地文件系统**：`flock` 在 NFS/SMB 上语义不可靠；把 `~/.stele` 放到网络家目录时，
-  并发保护会退化（读取不受影响）。`doctor` 会发现改名残留，但不会修复它。
+  并发保护会退化（读取不受影响）。`doctor` 会发现改名与原子写残留（`.stele-trash-*` / `.stele-tmp-*`），但不会修复它。
 - 已知限制：`Read` 回显的文件名取自用户输入而非磁盘真实名（大小写不敏感文件系统上
   `cat FOO` 回显 `FOO` 而真实文件是 `foo`）；危害仅限显示，`doctor` 的 `id_collision`
   检查能发现真正的遮蔽冲突。
 - Windows：锁用 `LockFileEx`（排他、阻塞等待，语义对齐 flock）。`LockFileEx` 对
   同一进程重复锁同一区间直接返回成功，所以另加了一层进程内互斥——两层都拿满才
-  和 unix 的 `flock` 行为一致。CI 在 `windows-latest` 上真跑锁测试。
-- 已知限制：Windows 上的文件权限位（`0600`/`0700`）沿用 Go 的 chmod 语义，
-  不映射到 Windows ACL，因此只做编译冒烟与锁测试，不进完整测试矩阵。
+  和 unix 的 `flock` 行为一致。CI 在 `windows-latest` 上跑编译、`go vet` 与**全量**
+  单元测试（`go test ./...`）；lint 也在 linux 上以 `GOOS=windows` 跑一遍，否则
+  windows 专属文件不参与分析。
+- Windows 上的原子替换（`internal/atomicfile`）：`MoveFileEx` 在目标被别的进程
+  占用时会失败（目标需要以 `FILE_SHARE_DELETE` 打开），`Replace` 对
+  `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` 做 20/40/80/160/320ms 的退避重试
+  （最多 6 次尝试、约 620ms）；持续占用仍然报错，不静默吞掉。目标带只读属性时
+  必然失败，直接给出「带只读属性」的原因，不做无谓重试。已知差异：unix 上覆盖
+  只读文件（目录可写）是成功的，Windows 上不行。
+- 已知限制：Windows 上的文件权限位（`0600`/`0700`）沿用 Go 的 chmod 语义，不映射到
+  Windows ACL——测试里这些断言按平台跳过；软链需要开发者模式或管理员，没有时
+  `stele skill install` 退化为复制并说明。
 
 ## 9. 同步与备份
 
