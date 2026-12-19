@@ -338,6 +338,35 @@ func TestSyncIgnoresGitConfigEnvInjection(t *testing.T) {
 	_ = home
 }
 
+// sync 报密钥命中时打印的是磁盘上的真实文件名——带控制字符时要转义。
+func TestSyncSecretHitEscapesFileName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许文件名含控制字符")
+	}
+	gitEnv(t)
+	home := t.TempDir()
+	t.Setenv(store.HomeEnv, home)
+	dir := filepath.Join(home, "global")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "带\x1b[31m密钥.md"
+	body := "sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD\n"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := runCLI(t, "", "sync")
+	if code == 0 {
+		t.Fatal("命中密钥时 sync 应失败")
+	}
+	if strings.Contains(errOut, "\x1b") {
+		t.Fatalf("密钥命中行不该带裸 ESC:\n%q", errOut)
+	}
+	if !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("应把控制字符转成可见形式:\n%q", errOut)
+	}
+}
+
 // .gitignore 必须忽略实现真正产生的临时文件前缀：
 // 原子写是 .stele-tmp-*，改名中间态是 .stele-trash-*（原来的 "*.tmp" 一条都匹配不到）。
 func TestSyncGitignoreMatchesRealTempPrefixes(t *testing.T) {

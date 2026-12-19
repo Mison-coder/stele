@@ -96,7 +96,8 @@ func (c *ctx) runDoctor(argv []string) int {
 		return 0
 	}
 	for _, item := range issues {
-		fmt.Fprintf(c.out, "%s/%s: %s\n", item.Scope, item.File, item.Detail)
+		// 整行转义：文件名、标题都来自用户写的内容，可能带 ANSI 序列。
+		fmt.Fprintln(c.out, displayName(fmt.Sprintf("%s/%s: %s", item.Scope, item.File, item.Detail)))
 	}
 	if len(issues) == 0 {
 		fmt.Fprintln(c.out, "记忆目录健康")
@@ -142,11 +143,11 @@ func (c *ctx) checkScope(sc *store.Scope) ([]doctorIssue, error) {
 				continue
 			}
 			if strings.HasPrefix(de.Name(), trashPrefix) {
-				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删")
+				report(de.Name(), "unfinished_rename", "改名中断留下的残留文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
 				continue
 			}
 			if strings.HasPrefix(de.Name(), tmpPrefix) {
-				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删")
+				report(de.Name(), "unfinished_write", "原子写中断留下的临时文件；确认无正在进行的写入后可删（点开头的名字 stele 命令不收，用 shell 手工删）")
 				continue
 			}
 			if !strings.EqualFold(filepath.Ext(de.Name()), ".md") {
@@ -214,6 +215,10 @@ func badNameReason(name, stem string) string {
 	switch {
 	case guard.IsReservedName(name):
 		return "文件名是 v0.1 的索引保留名，不会被当作记忆"
+	case guard.IsWindowsDeviceName(name):
+		return "文件名是 Windows 保留设备名：在 Unix 上能用，拿到 Windows 上用不了（建议改名）"
+	case guard.HasControlChar(name):
+		return "文件名含控制字符：终端里会显示成乱码或被注入转义序列（建议改名）"
 	case len([]rune(stem)) > guard.SlugLimit:
 		return fmt.Sprintf("文件名超过 %d 字（当前 %d 字）", guard.SlugLimit, len([]rune(stem)))
 	case strings.ContainsAny(stem, " \t"):

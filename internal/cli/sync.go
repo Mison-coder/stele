@@ -58,15 +58,19 @@ func (c *ctx) runSync(argv []string) int {
 	if len(secretHits) > 0 {
 		fmt.Fprintln(c.errw, "错误: 拒绝同步，以下文件命中密钥规则（原文不展示）：")
 		for _, h := range secretHits {
-			fmt.Fprintf(c.errw, "  %s: %s（第 %d 行）\n", h.file, h.rule, h.line)
+			fmt.Fprintf(c.errw, "  %s: %s（第 %d 行）\n", displayName(h.file), h.rule, h.line)
 		}
 		fmt.Fprintln(c.errw, "先处理这些文件（移除凭证或改用手写占位），再重试。")
 		return 1
 	}
 
 	res := syncResult{Dir: dir, Files: len(files), DryRun: dry}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return c.fail("创建全局目录失败: %v", err)
+	if !dry {
+		// dry-run 不写盘：一个「只是看看」的命令不该在用户家目录里建出
+		// ~/.stele/global（连目录都不该有）。
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return c.fail("创建全局目录失败: %v", err)
+		}
 	}
 
 	// 2. 没仓库就初始化，并忽略锁文件与临时文件。
