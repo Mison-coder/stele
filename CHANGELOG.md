@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-19
+
 ### Fixed
 
 - `install.sh --dry-run` 用 `$BIN_DIR/stele`（装好的那个）去跑 skill 的计划，而 dry-run
