@@ -80,7 +80,7 @@ PY
 cp "$FAKE/.agents/AGENTS.md" "$FAKE/AGENTS.before.md"
 
 step=0
-say() { step=$((step + 1)); printf '\n== %d/8 %s ==\n' "$step" "$1"; }
+say() { step=$((step + 1)); printf '\n== %d/9 %s ==\n' "$step" "$1"; }
 die() { printf '  失败：%s\n' "$1" >&2; exit 1; }
 
 say "在仓库副本里构建"
@@ -172,5 +172,19 @@ if [ -n "$REAL_HASH" ]; then
   [ "$NOW" = "$REAL_HASH" ] || die "回退卸载改动了真实 AGENTS.md"
 fi
 printf '  旧二进制被跳过，仓库构建完成卸载并逐字节还原\n'
+
+say "dry-run 回退：装好的二进制太老时用仓库里的构建"
+# dry-run 不执行安装步骤，$BIN_DIR 里可能还留着老的（不支持 rules/skill 的）版本。
+# 这时 install.sh 应该用仓库里的构建，而不是拿老二进制去跑。
+rm -f "$FAKE/probe.log"
+( cd "$BUILD" && HOME="$FAKE" ./install.sh --dry-run > /dev/null ) \
+  || die "dry-run 失败"
+if [ -s "$FAKE/probe.log" ]; then
+  # 注意：这里只能用假 HOME 里的固定路径——$BIN_DIR 是 install.sh 的变量，
+  # 验收脚本里没有它，set -u 下引用会直接中止（macOS 的 bash 3.2 还会把退出码
+  # 变成 0，真回归时这道门就不会红）。
+  die "dry-run 用上了 $FAKE/.local/bin/stele 里的旧二进制（应当用仓库里的构建）"
+fi
+printf '  dry-run 用的是仓库里的构建\n'
 
 printf '\n隔离验收全部通过（未触碰真实家目录）\n'

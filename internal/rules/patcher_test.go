@@ -779,6 +779,150 @@ func TestPatchMixedDocumentKeepsInvariants(t *testing.T) {
 	}
 }
 
+// 主档所在目录不存在时要建出来（README 快速开始里 stele rules install 是独立
+// 一条命令，不能要求用户先手工 mkdir）；dry-run 则说清「将创建目录」而不写盘。
+func TestApplyCreatesMissingParentDir(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "sub", "deeper", "AGENTS.md")
+	if _, err := Apply(target, DefaultBlock(), false, false); err != nil {
+		t.Fatalf("父目录不存在时应创建并安装: %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("主档应已生成: %v", err)
+	}
+	// dry-run：不写盘，但要说清会创建目录。
+	target2 := filepath.Join(dir, "a", "b", "AGENTS.md")
+	res, err := Apply(target2, DefaultBlock(), false, true)
+	if err != nil {
+		t.Fatalf("dry-run 不应失败: %v", err)
+	}
+	if !strings.Contains(res.Message, "将创建目录") {
+		t.Fatalf("dry-run 应说明会创建目录: %q", res.Message)
+	}
+	if _, err := os.Stat(target2); err == nil {
+		t.Fatal("dry-run 不该写出主档")
+	}
+	if _, err := os.Stat(filepath.Dir(target2)); err == nil {
+		t.Fatal("dry-run 不该创建目录")
+	}
+}
+
+// 目录不可写时：真跑与 dry-run 都要早说清楚，且错误只有一个前缀
+// （此前是「写主档失败: 写入主档失败: open …」）。
+func TestApplyRejectsUnwritableParentDir(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	dir := t.TempDir()
+	ro := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(ro, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(ro, "AGENTS.md")
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+
+	for _, dry := range []bool{false, true} {
+		_, err := Apply(target, DefaultBlock(), false, dry)
+		if err == nil {
+			t.Fatalf("目录不可写时 dry=%v 应报错", dry)
+		}
+		if !strings.Contains(err.Error(), "不可写") {
+			t.Fatalf("错误应说清目录不可写（dry=%v）: %v", dry, err)
+		}
+		if strings.Contains(err.Error(), "写主档失败: 写入主档失败") {
+			t.Fatalf("错误不该套两层前缀: %v", err)
+		}
+	}
+}
+
+// 错误前缀只能有一层：writePreserving 不加前缀，由调用方按用途包
+// （写主档 / 写备份）。此前两层叠起来是「写主档失败: 写入主档失败: …」。
+func TestWritePreservingDoesNotWrap(t *testing.T) {
+	err := writePreserving(filepath.Join(t.TempDir(), "nope", "AGENTS.md"), []byte("x"), 0o600)
+	if err == nil {
+		t.Fatal("写到不存在的目录应报错")
+	}
+	if strings.Contains(err.Error(), "写入主档失败") {
+		t.Fatalf("writePreserving 不该自己加前缀（调用方会包）: %v", err)
+	}
+}
+
+// permAllowsWrite 要按「当前身份 vs 目录属主/属组」挑位：只看 owner 位会把别人
+// 拥有的 0755 目录（/usr/local、/etc）判成可写。纯函数，任何平台都能测。
+func TestPermAllowsWritePicksRightBits(t *testing.T) {
+	cases := []struct {
+		name    string
+		perm    os.FileMode
+		isOwner bool
+		member  bool
+		want    bool
+	}{
+		{"属主 0755 可写", 0o755, true, true, true},
+		{"属主 0555 不可写", 0o555, true, true, false},
+		{"非属主 0755 不可写（别人拥有的 /usr/local 就是这种）", 0o755, false, true, false},
+		{"属组 0775 可写", 0o775, false, true, true},
+		{"属组 0755 不可写", 0o755, false, true, false},
+		{"其它 0777 可写", 0o777, false, false, true},
+		{"其它 0700 不可写", 0o700, false, false, false},
+	}
+	for _, tc := range cases {
+		if got := permAllowsWrite(tc.perm, tc.isOwner, tc.member); got != tc.want {
+			t.Errorf("%s: permAllowsWrite(%04o, %v, %v) = %v，want %v",
+				tc.name, tc.perm, tc.isOwner, tc.member, got, tc.want)
+		}
+	}
+}
+
+// writableByMode 只在权限位可信时给结论：Windows 的 POSIX 位是合成的、root 无视
+// 模式位——这两种情况一律当作「可写」，真的写不写得了由写的那一步报错。
+func TestWritableByModeOnlyTrustsRealModeBits(t *testing.T) {
+	dir := t.TempDir()
+	ro := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	fi, err := os.Stat(ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := writableByMode(fi)
+	want := runtime.GOOS == "windows" || os.Geteuid() == 0
+	if got != want {
+		t.Fatalf("writableByMode(%04o) = %v，want %v（只有非 Windows 非 root 才看模式位）", fi.Mode().Perm(), got, want)
+	}
+}
+
+// 目录不存在、且最近的上级目录不可写：dry-run 不能报「将创建目录」并 exit 0，
+// 真跑会 mkdir 失败。
+func TestApplyDryRunRejectsUnwritableAncestor(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同，跳过")
+	}
+	dir := t.TempDir()
+	ro := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(ro, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	target := filepath.Join(ro, "newdir", "AGENTS.md")
+	for _, dry := range []bool{true, false} {
+		_, err := Apply(target, DefaultBlock(), false, dry)
+		if err == nil {
+			t.Fatalf("上级目录不可写时 dry=%v 应报错，不能报「将创建目录」", dry)
+		}
+		if !strings.Contains(err.Error(), "不可写") {
+			t.Fatalf("错误应说清上级目录不可写（dry=%v）: %v", dry, err)
+		}
+	}
+}
+
 // Inspect（rules status）与 Patch（rules install）必须对同一份主档给出一致判断：
 // 标记顺序颠倒时 install 会拒绝改写，status 不能还说「规则段在」。
 func TestInspectDetectsReversedMarkers(t *testing.T) {

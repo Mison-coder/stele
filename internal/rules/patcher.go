@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -138,7 +139,9 @@ type Result struct {
 	Changed bool   `json:"changed"`
 	Backup  string `json:"backup,omitempty"`
 	Offset  int    `json:"offset"`
-	Message string `json:"message"`
+	// CreatedDir 是这次新建的主档目录（之前不存在时创建）。
+	CreatedDir string `json:"created_dir,omitempty"`
+	Message    string `json:"message"`
 }
 
 // Patch 计算主档的新内容。remove=true 表示移除规则段。
@@ -345,6 +348,42 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 			res.Message = "已按安装前备份逐字节还原主档"
 		}
 	}
+	// 主档所在目录：不在就不在（报出来并建掉）——「stele rules install」是
+	// 独立一条命令，README 的快速开始里就是这么用的，不能要求用户先手工建目录。
+	dir := filepath.Dir(target)
+	if fi, dirErr := os.Stat(dir); dirErr != nil {
+		if !os.IsNotExist(dirErr) {
+			return res, fmt.Errorf("检查主档目录 %s 失败: %w", dir, dirErr)
+		}
+		// 目录还不存在：建不建得出来取决于最近那个已存在的祖先目录——
+		// dry-run 也要检查它，否则「将创建目录」报得出来、真跑却 mkdir 失败。
+		base, ok := nearestExistingDir(dir)
+		baseFI, statErr := os.Stat(base)
+		if !ok || statErr != nil {
+			return res, fmt.Errorf("主档目录 %s 没有可用的上级目录（%s 不是目录）", dir, base)
+		}
+		if !writableByMode(baseFI) {
+			return res, fmt.Errorf("主档目录 %s 建不出来：最近的上级目录 %s 不可写（%04o）", dir, base, baseFI.Mode().Perm())
+		}
+		if dryRun {
+			res.Message = fmt.Sprintf("[dry-run] 将创建目录 %s 并把规则段插入 %s", dir, target)
+			return res, nil
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return res, fmt.Errorf("创建主档目录 %s 失败: %w", dir, err)
+		}
+		res.CreatedDir = dir
+	} else if !fi.IsDir() {
+		return res, fmt.Errorf("主档目录 %s 不是目录", dir)
+	} else if !writableByMode(fi) {
+		// 目录不可写时 rename 一定失败——早说清楚，别等真跑时给一句裸的
+		// "permission denied"（dry-run 更要提前说）。
+		//
+		// 模式位只在它们可信时才是代理：Windows 上的 POSIX 位是合成的，
+		// root 根本不看模式位——这两种情况下别拿它当结论。
+		return res, fmt.Errorf("主档目录 %s 不可写（%04o），拒绝改写；先 chmod u+w", dir, fi.Mode().Perm())
+	}
+
 	if dryRun {
 		verb := map[Action]string{ActionInserted: "插入规则段到", ActionReplaced: "替换规则段于", ActionRemoved: "移除规则段于"}[action]
 		res.Message = "[dry-run] 将" + verb + " " + target
@@ -377,6 +416,62 @@ func Apply(path, block string, remove, dryRun bool) (Result, error) {
 	}
 	res.Message = fmt.Sprintf("已更新主档 %s", target)
 	return res, nil
+}
+
+// permAllowsWrite 按「当前身份相对于目录属主/属组」挑对应的位：
+// 属主看 owner 位，属组成员看 group 位，其它人看 other 位。
+// 只看 owner 位会把别人拥有的 0755 目录（/usr/local、/etc）判成「可写」。
+func permAllowsWrite(perm os.FileMode, isOwner, member bool) bool {
+	switch {
+	case isOwner:
+		return perm&0o200 != 0
+	case member:
+		return perm&0o020 != 0
+	default:
+		return perm&0o002 != 0
+	}
+}
+
+// writableByMode 用权限位判断目录能不能写。
+//
+// 只有在权限位可信时才用：Windows 上的 POSIX 位是合成的（可写与否由 ACL 决定），
+// root 也根本不看模式位，拿不到属主信息时也不下结论。这些情况下返回 true ——
+// 真的写不写得了，写的那一步自己会给出真实错误（权限不足、只读卷……），
+// 比拿模式位猜要准。
+func writableByMode(fi os.FileInfo) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	if os.Geteuid() == 0 {
+		return true
+	}
+	return writableFor(fi, os.Geteuid(), inGroup)
+}
+
+// writableFor 是 writableByMode 去掉「当前身份」硬编码后的版本：
+// 把 euid 与「是否在某个组」传进来，这样属主/属组/其它三档都能直接测。
+func writableFor(fi os.FileInfo, euid int, member func(int) bool) bool {
+	uid, gid, ok := dirOwner(fi)
+	if !ok {
+		return true
+	}
+	return permAllowsWrite(fi.Mode().Perm(), uid == euid, member(gid))
+}
+
+// nearestExistingDir 找出 path 最近的、已经存在的祖先目录。
+// 用来判断「要新建的目录」能不能建：真正卡住的是最近那个已存在目录的写权限。
+func nearestExistingDir(path string) (string, bool) {
+	dir := path
+	for {
+		if fi, err := os.Stat(dir); err == nil {
+			return dir, fi.IsDir()
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir, false
+		}
+		dir = parent
+	}
 }
 
 // Status 报告主档里规则段的状态，用于排查「注入到底生效了没有」。

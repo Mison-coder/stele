@@ -4,6 +4,35 @@
 
 ### Fixed
 
+- `install.sh --dry-run` 用 `$BIN_DIR/stele`（装好的那个）去跑 skill 的计划，而 dry-run
+  不执行安装步骤——那时装好的位置可能还是不支持 rules/skill 的老版本。现在优先用仓库里
+  刚构建的二进制。验收脚本补了一条「dry-run 不该调用装好的旧二进制」。
+- `rules install` 的可写性检查只看属主的写位：别人拥有的 0755 目录（`/usr/local`、`/etc`）
+  会被判成「可写」，dry-run 说「将插入规则段」、真跑却失败。现在按当前身份相对属主/属组
+  挑 owner/group/other 位（root 与 Windows 上不下结论，交给写的那一步报真实错误）。
+- `stele rules install --agents-file` 接受相对路径：主档目录不存在时会被建出来，相对路径按
+  当前工作目录解释——拼错一个路径就会在 CWD 下建出一串目录。写操作现在要求绝对路径
+  （用法错误 exit 2）；`created_dir` 字段与这条约束已写进 README 与 DESIGN。
+- `stele rules install` 在主档目录不存在时报一句裸的 OS 错误
+  （「写主档失败: 写入主档失败: open …: no such file or directory」）：前缀套了两层，
+  也没说清是**目录**不存在。而 `stele rules install` 是 README 快速开始里的独立一条
+  命令，不该要求用户先手工建 `~/.agents/`。现在会创建主档所在目录（dry-run 则说清
+  「将创建目录 X」而不写盘），错误前缀也只剩一层。
+- `stele rules install --dry-run` 不校验可写性：对不可写的目标报「将插入规则段」并
+  exit 0，真跑却失败。现在目录不可写时 dry-run 与真跑都会早说清楚（并说明 chmod u+w）。
+- `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
+  显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
+- 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
+  属用法错误，现在 cat/edit/rm 都返回 2，并说明「ID 不合法」。
+- 写操作的 `--scope` 语义不对称：`edit --scope project global/X` 会被静默写成 global
+  （反方向的 `--scope global project/X` 却报冲突）；`--scope all` 在写路径被当成「没写」
+  而静默自动定位（`add --scope all` 则拒绝）。现在两个方向都报冲突（exit 2），写路径也
+  拒绝 `--scope all`（写必须落到一个具体作用域）。
+- `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
+  exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
+  存储（其余命令照旧在存储不可用时报错）。
+- `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
+  `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
 - `scripts/release-notes.sh` 的临时文件名可预测（`/tmp/stele-release-notes.$$`）：同机其他
   用户预置一个同名软链，awk 的重定向就会跟着软链写进任意文件。改用 `mktemp`。
 - `scripts/release-notes.sh` 不校验版本号，而版本号会被当成 awk 的正则传进去：
@@ -18,19 +47,6 @@
   九步（v0.5.0 加了 skill 往返那步）。现在三处都改成九步并补上这步的内容。
 - 冷启动门禁（50ms）与文档里的目标（20ms）没说清关系，README 看起来像「<20ms 是承诺」。
   现在写明：设计目标 20ms，CI 门禁 50ms（runner 更慢，按 20ms 卡会误报）。
-- `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
-  显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
-- 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
-  属用法错误，现在 cat/edit/rm 都返回 2，并说明「ID 不合法」。
-- 写操作的 `--scope` 语义不对称：`edit --scope project global/X` 会被静默写成 global
-  （反方向的 `--scope global project/X` 却报冲突）；`--scope all` 在写路径被当成「没写」
-  而静默自动定位（`add --scope all` 则拒绝）。现在两个方向都报冲突（exit 2），写路径也
-  拒绝 `--scope all`（写必须落到一个具体作用域）。
-- `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
-  exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
-  存储（其余命令照旧在存储不可用时报错）。
-- `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
-  `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
 - `find`、`stele cat` 的「现有：…」列表、doctor 的跨作用域同名检查仍用 `List()`：
   读不动的文件被静默跳过——检索结果少了文件却不报错，「没搜到」会被当成「不存在」。
   现在这三处都改用 `ListDetailed()`：读不动的文件会被点名（`find` 报到 stderr 并返回 1）。
