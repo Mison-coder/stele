@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-19
+
 ### Fixed
 - 规则段在 Windows 上混进 CRLF，破坏「幂等安装」与「逐字节还原」两条不变量：
   Windows 检出时 `core.autocrlf=true` 把内嵌的 `AGENTS.md.block` 变成 CRLF，
