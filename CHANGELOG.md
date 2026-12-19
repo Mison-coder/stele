@@ -4,6 +4,24 @@
 
 ### Fixed
 
+- `find`、`stele cat` 的「现有：…」列表、doctor 的跨作用域同名检查仍用 `List()`：
+  读不动的文件被静默跳过——检索结果少了文件却不报错，「没搜到」会被当成「不存在」。
+  现在这三处都改用 `ListDetailed()`：读不动的文件会被点名（`find` 报到 stderr 并返回 1）。
+- `doctor` 遇到读不了的记忆目录（权限掉了）会整体失败并报一句裸的 OS 错误，其它作用域
+  的体检没跑完。现在报 `dir_unreadable` 提示级并继续查完其余作用域。
+- 单个记忆文件读不动（权限不足、内容损坏）会让整个 `ls` 与 `doctor` 失败——一个坏文件让
+  体检本身挂掉；`List` 的注释写着「doctor 会对 unreadable 单独报告」，但从来没有这个
+  kind。现在读得动的照常列出，读不动的点名到 stderr 并返回非 0；doctor 新增 `unreadable`
+  （提示级），并说明这份文件的内容没被体检覆盖（密钥扫描也扫不到）。
+- `doctor` 把「记忆目录读不了」（路径不是目录、权限不足）当成「目录不存在」，报出
+  「记忆目录健康」——实际上一条都没扫（同一状态下 `ls` 是报错的）。现在区分
+  `os.IsNotExist` 与其它错误，后者报 `dir_unreadable`（提示级）。
+- `stele rules status` 只数规则段标记的个数、不看顺序：标记顺序颠倒时它说「规则段在
+  偏移 N」甚至提示「可插入规则段」，而 `rules install` 会拒绝改写——排查工具自相矛盾，
+  容易误判成「装好了」。现在 `Inspect` 也查顺序（顺序颠倒即视为主档被改坏），status 的
+  提示改成「install 会拒绝改写，请先手工检查」。
+- `doctor` 的跨作用域同名报告的是小写 id：大小写敏感的文件系统上文件叫 `Topic.md`，
+  报告里的 `topic` 照着根本找不到文件。现在报真实文件名与真实 id。
 - `stele ls`/`find`/`cat`/`doctor` 的文本模式原样打印文件名与标题：手写的 `.md` 文件名或
   标题里带 ANSI 转义序列时，会把终端染色、甚至伪造一行输出。现在打印前把控制字符转成
   `\xNN`（覆盖标题、when、文件名列表、歧义提示、问题行、写操作回显；`--json` 本来就会
@@ -56,6 +74,19 @@
 
 ### Changed
 
+- `stele cat` 的跨作用域歧义退出码是 1，与 ADR 0005 和 README 写的「2 用法错误（歧义需
+  显式作用域）」不符：脚本按文档分支处理会走错。现在返回 2（代码向文档对齐，不是改契约）。
+- 非法 ID（空串、含路径分隔符如 `a/b.md`）此前被报成「记忆不存在」exit 1；按 ADR 0005
+  属用法错误，现在 cat/edit/rm 都返回 2，并说明「ID 不合法」。
+- 写操作的 `--scope` 语义不对称：`edit --scope project global/X` 会被静默写成 global
+  （反方向的 `--scope global project/X` 却报冲突）；`--scope all` 在写路径被当成「没写」
+  而静默自动定位（`add --scope all` 则拒绝）。现在两个方向都报冲突（exit 2），写路径也
+  拒绝 `--scope all`（写必须落到一个具体作用域）。
+- `stele version` / `stele help` 需要打开记忆存储：HOME 未设置时报「无法确定用户主目录」
+  exit 1——而这两个命令根本不用存储，恰恰是容器、CI、sudo 之后最先要用的。现在不依赖
+  存储（其余命令照旧在存储不可用时报错）。
+- `stele help extra` / `stele help --bogus` 静默忽略并返回 0，而 `version extra`、
+  `ls extra` 等都返回 2。现在 help 也按命令解析，位置参数与未知 flag 都是用法错误（2）。
 - `--json` 的字段命名有两套（`skill` 用 `dryRun`、`sync` 用 `dry_run`），且 `add` 与
   `edit` 的 JSON 完全同形，消费方无法区分新建与更新。现在统一 snake_case：
   **这是破坏性改名**，读 `dryRun` 的消费方要改成 `dry_run`；写操作的 JSON 另增
