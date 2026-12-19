@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+- `stele skill install|uninstall|status [--dry-run] [--json]`：Agent skill 的内容
+  随二进制内嵌（和规则段同一原则，见 ADR 0007）。原先 `SKILL.md` 只在仓库里，
+  从 GitHub Release 只下二进制的用户装不上 skill，升级时也容易掉队（本机实测
+  装着的 skill 就比仓库里旧了一行）。规范落点 `~/.agents/skills/stele/SKILL.md`，
+  只给已存在的 `~/.claude/skills`、`~/.codex/skills` 建软链；Windows 没有软链权限
+  时退化为复制一份并说明。归属用 `.stele-managed` 标记 + 内容哈希判定：覆盖不是 stele 写的内容
+  前先留 `.stele-backup` 隐藏备份（每次刷新为最新一份），卸载只删自己写下的东西——
+  用户改过的、没有标记的、指向别处的软链、带用户文件的目录都保留并说明。
+  从 v0.4.4 的 `install.sh` 升上来的机器没有标记，`stele skill install` 会补齐
+  （内容一致也补），之后卸载才认得出这是 stele 的文件。落点可用
+  `STELE_SKILL_DIR` / `STELE_CLAUDE_SKILLS` / `STELE_CODEX_SKILLS` 覆盖（只收绝对路径）。
+  `install.sh` 改为调用二进制（旧二进制没有该子命令时给出手工清理提示并继续收尾）；
+  仓库里的 `skills/stele/` 副本移除。
+  注：0.4.5 之前的预发布构建写进复制目录的标记是固定文本（不含哈希），这类目录会被
+  判成「被改过」而不再自动卸载；手工删一次该技能目录再装即可。
+
 ### Fixed
 - 规则段的换行决策改成只看规则段**外侧**的文本，不再拿整篇主档投票
   （独立评审抓到的 P1/P2 回归）。原先的 `dominantEOL` 会扫到旧版自己写进去的
