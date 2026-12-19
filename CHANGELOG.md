@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-19
+
 ### Fixed
 - `stele skill status` 与 `stele skill uninstall` 对复制目录的判断粒度不一致：目录里
   还有用户文件时卸载会整目录跳过，status 却仍报 `unchanged`。现在两边一致——status
