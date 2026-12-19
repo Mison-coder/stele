@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-19
+
 ### Fixed
 - `stele sync` 继承会重定向或注入 git 配置的环境变量（`GIT_DIR` / `GIT_WORK_TREE` / `GIT_INDEX_FILE` / `GIT_COMMON_DIR` 等，以及 `GIT_CONFIG_COUNT` / `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`）：带着指向用户仓库的 `GIT_DIR` 跑 sync，它会以「stele sync <时间>」为信息提交用户的无关仓库、还返回成功；带 config 注入则能把 `core.hooksPath` 指到外部目录，sync 时执行别人的钩子。只设 `cmd.Dir` 挡不住（这些变量优先级更高），现在 git 子进程一律清掉它们（身份类 `GIT_AUTHOR_*` / `GIT_COMMITTER_*` 不清）。
 - `stele sync --json` 的 stdout 不是合法 JSON：无变更、dry-run、首次初始化三条路径都会在 JSON 前面多打一行说明文字（`stele sync --json | jq` 在最常见的第二次同步上直接解析失败）。说明文字改走 stderr。
