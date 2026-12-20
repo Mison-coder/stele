@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 文档补一句「frontmatter 是简化 YAML」：标量值后面的 `#` 不当注释（`title: a # b` 的值
+  就是 `a # b`，PyYAML 会读成 `a`；`title: #123` 的值是 `#123`，PyYAML 读成 null），写回
+  会加引号、内容不丢；要和别的 YAML 工具互认，值里出现 `#`（开头或空白后）就加引号。
+
 ## [0.5.6] - 2026-12-20
 
 ### Fixed
