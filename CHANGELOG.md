@@ -12,6 +12,13 @@
   `@{upstream}..HEAD`：有未推送提交（或还没有上游）就继续推送，输出说明补推了几个提交。
   补推范围是**整个分支**的未推送提交（含用户手工 git commit 进该仓库的），不是只限 stele
   自己提交的那些；`--push` 是显式动作、永不 force。
+- `stele clean` 会删掉「改名崩溃后重新写过同名记忆」场景里的旧版本：用户重新 `add`
+  一条同名但内容不同的记忆后，`.stele-trash-<X>` 的目标文件又存在了，孤儿判据失效，
+  `clean` 把它当普通残留删掉，旧内容无提示消失。现在 trash 残留分四种：目标是目录/软链
+  或不存在（孤儿）、目标在但内容不同（`diverged`）、读不出残留/目标内容或认不出原名
+  （`unreadable`）、内容相同（可安全删）。前三类默认跳过（`--json` 的 `skipped[].reason`
+  分别为 `orphan`/`diverged`/`unreadable`，doctor 对后两类报提示级 `diverged_trash`），
+  `--force` 才删。
 
 ## [0.5.6] - 2026-12-20
 
