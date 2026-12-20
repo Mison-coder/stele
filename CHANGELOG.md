@@ -16,6 +16,12 @@
 - YAML 块标量头后面跟注释（`title: | # 备注`）是合法 YAML，但解析时整段被当成值
   （标题变成 `| # 备注`），`edit` 后续行留在原地变成孤儿、直接产出非法 YAML。现在识别
   块标量头时先剥掉行尾注释，续行照常折叠/写回。
+- `scripts/bump.sh` 的用法注释宣传「`--set` 用于预发布等特殊场景」，但 `bump.sh` 与
+  `release-notes.sh` 都只认三段式数字；`release` 工作流由 `v*` 触发，真打
+  `v0.6.0-rc.1` 会先卡在 `make release-check` 或在「提取发布说明」一步失败。现在注释与
+  ADR 0006 明确写「预发布暂不支持」，`release` 工作流新增独立步骤（抽成
+  `scripts/check-release-version.sh`，`tests/versioning.sh` 有覆盖）在编译前拒绝非三段式
+  tag，报错指向 ADR；`bump.sh` 的报错同样补上 ADR 指引。
 
 ## [0.5.5] - 2026-12-20
 

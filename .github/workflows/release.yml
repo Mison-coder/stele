@@ -25,6 +25,11 @@ jobs:
           go-version-file: go.mod
           # 零第三方依赖，没有 go.sum 可缓存；关掉省掉每次的 Restore cache failed 警告
           cache: false
+      - name: 版本号必须三段式数字（预发布暂不支持）
+        run: |
+          # tag 是 v*，任何 v0.6.0-rc.1 也会触发本工作流。放在最前面是为了「更早 +
+          # 明确指向 ADR」：release-notes 只认三段式，不先拦会在后面以另一种错失败。
+          scripts/check-release-version.sh "${GITHUB_REF_NAME#v}"
       - name: 发版前自检（tag 与 CHANGELOG、代码版本一致）
         run: |
           make version
