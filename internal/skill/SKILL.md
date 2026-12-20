@@ -33,7 +33,7 @@ stele ls
 | 体检 | `stele doctor`（只读，不改文件） |
 | 清残留 | `stele clean`（doctor 报 `unfinished_write` / `unfinished_rename` 时用） |
 
-## 三个容易错的点
+## 几个容易错的点
 
 1. **`edit` 只改你给的东西**。只给正文就只换正文，`title`/`when` 保持原样；只想改触发条件就只给 `--when`。
 2. **多行正文用 `--stdin`**。位置参数会按空格拼成一行。

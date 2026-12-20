@@ -83,6 +83,21 @@
 - `Makefile` 的 `ci` 目标缺 `fuzz`（ci.yml 有跑，「本地与 CI 跑同一条命令」的前提破了）；
   `cover` 用 `go tool cover | tail -1` 把上游退出码吞掉；`lint` 在没装 golangci-lint 时
   静默跳过还返回 0——「质量门禁全过」成假话。三处都改成如实失败。
+- `stele find` 用单个汉字查询恒为空结果（exit 0）：文档侧只索引整串与二元组，查询
+  「审」时那个字不在任何字段的 token 集里。现在**文档侧**额外索引单字，**查询侧**仍是
+  整串与二元组（单字查询本身就是一个单字段）：≥2 字查询的 token、命中集合与分数与以前
+  完全一致。
+- `stele add --json` 不输出跨作用域同名提醒（文本模式会打到 stderr）——只差一行提前
+  return。现在 `--json` 下同样把提醒写到 stderr，stdout 仍是纯 JSON。
+- 文档口径对齐实现：`--when` 在 `add` 里不是可选而是「`--when` 或 `--no-when`」二选一；
+  在 `skill`/`rules` 子命令内，`--dry-run` 只属于 `install|uninstall`（`status` 不收，
+  此前文档写成整组可用；`sync` 与 `install.sh` 另有自己的 `--dry-run`）；`stele help`
+  的退出码补上 `3`（输出写失败，与 ADR 0005 一致）；`doctor` 的阻断与提示级按实际 kind
+  列清（此前把提示级的缺 when、文件名不规范写进了阻断）；内嵌 `SKILL.md` 的小标题与
+  实际条目数对齐；README 写明 `cat` 的正文原样输出（控制字符只在标题/when/文件名/列表
+  与错误提示里转成 `\xNN`）。
+- `cat` 的「记忆不存在」与 `ls`/`find` 的「读取失败」把原始文件名直接拼进报错：文件名
+  里带 ESC 等控制字符时会原样进 stderr（终端注入）。现在这几处也过 `displayName`。
 
 ## [0.5.3] - 2026-12-19
 

@@ -994,6 +994,54 @@ func TestCatAmbiguityHintEscapesControlChars(t *testing.T) {
 	}
 }
 
+// add --json 也要发跨作用域同名提醒（走 stderr），stdout 保持纯 JSON。
+func TestAddJSONEmitsCrossScopeTwinNote(t *testing.T) {
+	setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "同名", "--when", "触发", "全局那份"); code != 0 {
+		t.Fatalf("写 global 失败: %s", errOut)
+	}
+	code, out, errOut := runCLI(t, "", "add", "--scope", "project", "--title", "同名", "--when", "触发", "--json", "项目那份")
+	if code != 0 {
+		t.Fatalf("写 project 失败: %d %s", code, errOut)
+	}
+	if !strings.Contains(errOut, "已有同名条目") {
+		t.Fatalf("--json 下也应在 stderr 提醒同名: %q", errOut)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatalf("stdout 应是纯 JSON: %v\n%s", err, out)
+	}
+	if payload["action"] != "add" {
+		t.Fatalf("JSON 应有 action=add: %v", payload)
+	}
+}
+
+// find 单字中文查询要能命中（此前恒为空）。
+func TestFindSingleCharQuery(t *testing.T) {
+	setupRepo(t)
+	if code, _, errOut := runCLI(t, "", "add", "--scope", "global", "--title", "发版审批人", "--when", "涉及生产发布时", "找小周"); code != 0 {
+		t.Fatalf("add 失败: %s", errOut)
+	}
+	code, out, errOut := runCLI(t, "", "find", "审", "--scope", "global")
+	if code != 0 {
+		t.Fatalf("find 失败: %d %s", code, errOut)
+	}
+	if !strings.Contains(out, "发版审批人") {
+		t.Fatalf("单字查询应命中「发版审批人」:\n%s", out)
+	}
+}
+
+// help 的退出码说明包含 3（与 ADR 0005 一致）。
+func TestHelpListsExitCode3(t *testing.T) {
+	code, out, _ := runCLI(t, "", "help")
+	if code != 0 {
+		t.Fatalf("help 应 exit 0: %d", code)
+	}
+	if !strings.Contains(out, "3 输出失败") {
+		t.Fatalf("help 的退出码说明应含 3:\n%s", out)
+	}
+}
+
 // unescapeID 把列表里显示的 \xNN 还原回原字符（跨平台，不依赖文件系统）。
 func TestUnescapeID(t *testing.T) {
 	cases := []struct{ in, want string }{
@@ -1202,4 +1250,85 @@ func (c *ctx) writeTargetProbe(id string) int {
 	}
 	_ = sc
 	return 0
+}
+
+// 报错里的文件名也要转义：cat 的「记忆不存在」与 ls/find 的「读取失败」。
+func TestErrorPathsEscapeControlCharNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名不允许控制字符")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// cat 缺失：带控制字符的 id
+	code, _, errOut := runCLI(t, "", "cat", "--scope", "global", "no\x1b[31msuch")
+	if code != 1 {
+		t.Fatalf("缺失条目应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("cat 缺失提示里的 id 应转义: %q", errOut)
+	}
+	// ls/find 读取失败：带控制字符的文件名（chmod 000 后不可读）
+	bad := filepath.Join(gdir, "u\x1b[31m.md")
+	if err := os.WriteFile(bad, []byte("---\ntitle: t\nwhen: w\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(bad, 0o600) }()
+	if os.Geteuid() == 0 {
+		t.Skip("root 仍能读 000 文件，无法触发读取失败")
+	}
+	for _, args := range [][]string{{"ls", "--scope", "global"}, {"find", "t", "--scope", "global"}} {
+		code, _, errOut := runCLI(t, "", args...)
+		if code == 0 {
+			t.Fatalf("%v 有读不动的文件时不该 exit 0", args)
+		}
+		if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+			t.Fatalf("%v 的读取失败提示应转义: %q", args, errOut)
+		}
+	}
+}
+
+// rules status 不接受 --dry-run（只有 install|uninstall 收），与 skill 一致是用法错误。
+func TestRulesStatusRejectsDryRun(t *testing.T) {
+	setup(t)
+	code, _, errOut := runCLI(t, "", "rules", "status", "--dry-run", "--agents-file", filepath.Join(t.TempDir(), "AGENTS.md"))
+	if code != 2 {
+		t.Fatalf("rules status --dry-run 应 exit 2，实际 %d：%s", code, errOut)
+	}
+	if !strings.Contains(errOut, "dry-run") && !strings.Contains(errOut, "未知") && !strings.Contains(errOut, "flag") {
+		t.Fatalf("报错应说清不收 --dry-run: %s", errOut)
+	}
+}
+
+// cat 读不动的文件（chmod 000 且文件名含 ESC）时，OS 错误的原始路径也不能把裸 ESC
+// 打进 stderr。
+func TestCatUnreadableEscapesOSErrorPath(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("权限模型不同（Windows / root）")
+	}
+	home, _ := setupRepo(t)
+	gdir := filepath.Join(home, "global")
+	if err := os.MkdirAll(gdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(gdir, "u\x1b[31m.md")
+	if err := os.WriteFile(bad, []byte("---\ntitle: t\nwhen: w\n---\n\n正文\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(bad, 0o600) }()
+	code, _, errOut := runCLI(t, "", "cat", "--scope", "global", "u\x1b[31m")
+	if code != 1 {
+		t.Fatalf("读不动应 exit 1，实际 %d：%s", code, errOut)
+	}
+	if strings.ContainsAny(errOut, "\x1b") || !strings.Contains(errOut, `\x1b`) {
+		t.Fatalf("OS 错误里的路径也要转义: %q", errOut)
+	}
 }
