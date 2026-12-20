@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-20
+
 ### Added
 
 - `stele clean`：清掉崩溃或强杀留下的中间态文件（`.stele-trash-*`、`.stele-tmp-*`）。
