@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-20
+
 ### Fixed
 
 - 文档补一句「frontmatter 是简化 YAML」：标量值后面的 `#` 不当注释（`title: a # b` 的值
