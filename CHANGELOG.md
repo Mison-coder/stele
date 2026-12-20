@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-20
+
 ### Fixed
 
 - README/HARNESS 把「五个 harness 共用一份主档」写得像安装产物，但 `install.sh` 只写二进制、
