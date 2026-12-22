@@ -98,6 +98,39 @@ func trashOriginal(name string) string {
 	return rest
 }
 
+// OrphanTrashFor 列出目录里「属于这条记忆、且目标文件已经不在」的改名残留
+// （`<TrashPrefix><name>` 及其 `.N` 变体）。只认孤儿态：目标还在时那条记忆并没有丢，
+// 把残留说成「唯一的一份内容」就是误导（目标还在但内容不同的那类由 doctor/clean 处理）。
+// 读目录失败一律按「没有残留」返回空——读侧提示不能盖掉主错误。
+func (sc *Scope) OrphanTrashFor(name string) []string {
+	if name == "" {
+		return nil
+	}
+	des, err := os.ReadDir(sc.Dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, de := range des {
+		if de.IsDir() {
+			continue
+		}
+		candidate := de.Name()
+		if !strings.HasPrefix(candidate, TrashPrefix) {
+			continue
+		}
+		if trashOriginal(candidate) != name {
+			continue
+		}
+		if !trashTargetMissing(sc.Dir, candidate) {
+			continue
+		}
+		out = append(out, candidate)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // IsDivergedTrash 判断给定的 trash 残留是否「目标还在、但内容不同」（供 doctor 使用）。
 func IsDivergedTrash(dir, name string) bool {
 	if trashTargetMissing(dir, name) {
