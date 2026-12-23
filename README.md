@@ -2,10 +2,14 @@
 
 让多个 AI Agent 共用同一份 Markdown 记忆：**一个 CLI、一个 skill、一段规则**。不注册 hook，不接管客户端原生记忆，不往你的仓库里写文件。
 
+> [!NOTE]
+> 这里是 **Mison-coder/stele**，与 https://github.com/MisonL/stele 同一份代码、同一套版本与产物；
+> 装法、契约、门禁完全一致。历史 tag 与 CHANGELOG 里的 PR 链接仍指向上面那个仓库。
+
 名字取自竖石碑（stele）：古代把要长期生效的公共记录刻在石头上，谁都能看、谁都能拓。这套记忆就是这么干的——纯文本、人机共读、多个工具共用一份。
 
-[![CI](https://img.shields.io/github/actions/workflow/status/MisonL/stele/ci.yml?branch=master&style=flat-square&label=CI&labelColor=0A0A0A)](https://github.com/MisonL/stele/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/MisonL/stele?style=flat-square&labelColor=0A0A0A)](https://github.com/MisonL/stele/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Mison-coder/stele/ci.yml?branch=master&style=flat-square&label=CI&labelColor=0A0A0A)](https://github.com/Mison-coder/stele/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Mison-coder/stele?style=flat-square&labelColor=0A0A0A)](https://github.com/Mison-coder/stele/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-2370E8?style=flat-square&labelColor=0A0A0A)](https://go.dev)
 [![Deps](https://img.shields.io/badge/Deps-Stdlib%20Only-2BA676?style=flat-square&labelColor=0A0A0A)](#设计取舍)
 [![Index](https://img.shields.io/badge/Index-None-F3ACF0?style=flat-square&labelColor=0A0A0A)](#没有一个索引文件)
@@ -35,8 +39,8 @@ $ stele ls
 
 ```sh
 # 1. 下载产物与校验和（releases/latest/download 免 API、不会被限流）
-curl -fsSLO https://github.com/MisonL/stele/releases/latest/download/stele-darwin-amd64
-curl -fsSLO https://github.com/MisonL/stele/releases/latest/download/SHA256SUMS
+curl -fsSLO https://github.com/Mison-coder/stele/releases/latest/download/stele-darwin-amd64
+curl -fsSLO https://github.com/Mison-coder/stele/releases/latest/download/SHA256SUMS
 
 # 2. 校验（macOS 用 shasum；Linux 换成 sha256sum -c -）
 grep ' stele-darwin-amd64$' SHA256SUMS | shasum -a 256 -c -
@@ -60,7 +64,7 @@ skill 的内容随二进制内嵌：`stele skill install` 把 `SKILL.md` 放到
 或者从源码构建（要 Go 1.25+）：
 
 ```sh
-git clone https://github.com/MisonL/stele stele && cd stele
+git clone https://github.com/Mison-coder/stele stele && cd stele
 make                            # 构建带版本元数据的二进制
 ./install.sh --dry-run          # 先看要改什么
 ./install.sh                    # 装二进制、装 skill、插规则段
